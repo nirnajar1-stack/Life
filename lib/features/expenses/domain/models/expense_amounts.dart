@@ -1,5 +1,4 @@
 import '../../data/models/expense_model.dart';
-import 'expense_calendar.dart';
 import 'expense_nature.dart';
 
 /// Canonical paid amount for analytics / budget / forecast.
@@ -16,6 +15,18 @@ double effectiveAmount(ExpenseModel expense) {
     effectiveGrossAmount(expense),
     expense.sharedExp,
   );
+}
+
+/// Canonical helper name for Budget / Analytics / Forecast / Charts.
+///
+/// Prefer [paidAmount] when set, then apply `Shared_exp` split
+/// (e.g. ועד בית 300 with Shared_exp=2 → 150).
+double getEffectiveExpenseAmount(ExpenseModel expense) =>
+    effectiveAmount(expense);
+
+/// Shared-aware amount for recurring templates / installment headers.
+double getEffectiveSharedAmount(double amount, int? sharedExp) {
+  return SharedExpenseFlag.actualAmount(amount, sharedExp);
 }
 
 /// Calendar date that owns the expense for monthly bucketing.
