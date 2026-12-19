@@ -19,3 +19,23 @@ String healthMealTypeLabel(String mealType) {
 
 const healthServingUnits = ['unit', 'gram', 'ml', 'cup', 'slice', 'scoop'];
 const healthMealTypes = ['breakfast', 'snack', 'lunch', 'dinner', 'other'];
+
+String healthServingUnitLabel(String unit) {
+  return switch (unit) {
+    'unit' => 'יחידה',
+    'gram' => 'גרם',
+    'ml' => 'מ״ל',
+    'cup' => 'כוס',
+    'slice' => 'פרוסה',
+    'scoop' => 'סקופ',
+    _ => unit,
+  };
+}
+
+String healthMealTypeSourceLabel(String? source) {
+  return switch (source) {
+    'user' => 'בחירה',
+    'package' => 'חבילה',
+    _ => 'שעה',
+  };
+}

@@ -1,5 +1,7 @@
 -- Health and nutrition schema for Phase 1.
 -- No Auth user id and no seed data.
+-- private schema already exists on Production; create it for a clean local database.
+create schema if not exists private;
 -- food_item_conversions.factor contract: to_amount = from_amount * factor.
 -- Example: from_unit = unit, to_unit = gram, factor = 120 means 1 unit = 120 gram.
 

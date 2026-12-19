@@ -1,0 +1,118 @@
+import { assertEquals } from "jsr:@std/assert@1";
+import { resolveMealType, suggestMealTypeByTime } from "./health_meal_type.ts";
+import { normalizeHealthText } from "./health_normalize.ts";
+import { resolveHealthText, type ResolverCatalog } from "./health_resolver.ts";
+
+const catalog: ResolverCatalog = {
+  foods: [
+    { id: "banana", name: "בננה", serving_amount: 1, serving_unit: "unit", archived: false },
+    { id: "milk", name: "חלב", serving_amount: 100, serving_unit: "ml", archived: false },
+    { id: "rice", name: "אורז", serving_amount: 100, serving_unit: "gram", archived: false },
+    { id: "chicken", name: "חזה עוף", serving_amount: 100, serving_unit: "gram", archived: false },
+  ],
+  conversions: [
+    { food_item_id: "banana", from_unit: "unit", to_unit: "gram", factor: 120 },
+  ],
+  aliases: [
+    { alias: "בננה", alias_normalized: "בננה", target_type: "food_item", food_item_id: "banana", meal_package_id: null },
+    { alias: "חלב", alias_normalized: "חלב", target_type: "food_item", food_item_id: "milk", meal_package_id: null },
+    { alias: "ארוחת בוקר", alias_normalized: "ארוחת בוקר", target_type: "meal_package", food_item_id: null, meal_package_id: "pkg-breakfast" },
+  ],
+  packages: [
+    {
+      id: "pkg-breakfast",
+      name: "בוקר קבוע",
+      meal_type: "breakfast",
+      archived: false,
+      items: [
+        { food_item_id: "banana", quantity: 1, serving_amount: 1, serving_unit: "unit", name: "בננה" },
+      ],
+    },
+  ],
+  history: [],
+};
+
+Deno.test("normalizes Hebrew text without splitting words", () => {
+  assertEquals(normalizeHealthText("  בננה,  חלב "), "בננה חלב");
+});
+
+Deno.test("exact package match happens before tokenization", () => {
+  const draft = resolveHealthText("בוקר קבוע", catalog);
+  assertEquals(draft.matchedPackageId, "pkg-breakfast");
+  assertEquals(draft.items[0].food_item_id, "banana");
+  assertEquals(draft.items[0].match_stage, "package_exact");
+});
+
+Deno.test("package alias resolves only at alias stage", () => {
+  const draft = resolveHealthText("ארוחת בוקר", catalog);
+  assertEquals(draft.matchedPackageId, "pkg-breakfast");
+  assertEquals(draft.items[0].match_stage, "alias");
+});
+
+Deno.test("banana and milk split only when both sides resolve", () => {
+  const draft = resolveHealthText("בננה וחלב", catalog);
+  assertEquals(draft.items.map((item) => item.food_item_id), ["banana", "milk"]);
+});
+
+Deno.test("vav inside a word is not a separator", () => {
+  const draft = resolveHealthText("שוקולד", catalog);
+  assertEquals(draft.items.length, 1);
+  assertEquals(draft.items[0].reason, "unresolved_item");
+});
+
+Deno.test("quantities and missing conversion", () => {
+  assertEquals(resolveHealthText("1 בננה", catalog).items[0].quantity, 1);
+  assertEquals(resolveHealthText("0.5 בננה", catalog).items[0].quantity, 0.5);
+  assertEquals(resolveHealthText("1.5 בננה", catalog).items[0].quantity, 1.5);
+  assertEquals(resolveHealthText("אחד בננה", catalog).items[0].quantity, 1);
+  assertEquals(resolveHealthText("אחת בננה", catalog).items[0].quantity, 1);
+  const grams = resolveHealthText("150 גרם בננה", catalog).items[0];
+  assertEquals(grams.serving_unit, "gram");
+  assertEquals(grams.quantity, 150);
+  assertEquals(grams.reason, null);
+  const milk = resolveHealthText("200 מל חלב", catalog).items[0];
+  assertEquals(milk.serving_unit, "ml");
+  assertEquals(milk.quantity, 200);
+  const missing = resolveHealthText("200 מל בננה", catalog).items[0];
+  assertEquals(missing.food_item_id, "banana");
+  assertEquals(missing.reason, "missing_unit_conversion");
+});
+
+Deno.test("quantity without unit uses the food serving unit", () => {
+  const item = resolveHealthText("2 חלב", catalog).items[0];
+  assertEquals(item.serving_unit, "ml");
+  assertEquals(item.serving_amount, 100);
+  assertEquals(item.quantity, 2);
+});
+
+Deno.test("meal type precedence and Jerusalem windows", () => {
+  const morning = new Date("2026-12-19T06:00:00Z"); // 08:00 Jerusalem in winter
+  assertEquals(suggestMealTypeByTime(morning), "breakfast");
+  assertEquals(suggestMealTypeByTime(new Date("2026-12-19T09:00:00Z")), "snack"); // 11:00
+  assertEquals(suggestMealTypeByTime(new Date("2026-12-19T11:00:00Z")), "lunch"); // 13:00
+  assertEquals(suggestMealTypeByTime(new Date("2026-12-19T14:30:00Z")), "snack"); // 16:30
+  assertEquals(suggestMealTypeByTime(new Date("2026-12-19T17:00:00Z")), "dinner"); // 19:00
+  assertEquals(suggestMealTypeByTime(new Date("2026-12-19T21:00:00Z")), "snack"); // 23:00
+  assertEquals(
+    resolveMealType({ userMealType: "dinner", packageMealType: "lunch", eatenAt: morning }),
+    { mealType: "dinner", mealTypeSource: "user" },
+  );
+  assertEquals(
+    resolveMealType({ packageMealType: "lunch", eatenAt: morning }),
+    { mealType: "lunch", mealTypeSource: "package" },
+  );
+  assertEquals(
+    resolveMealType({ eatenAt: morning }),
+    { mealType: "breakfast", mealTypeSource: "time_suggestion" },
+  );
+});
+
+Deno.test("meal type boundaries are half-open", () => {
+  // Winter offset is UTC+2.
+  assertEquals(suggestMealTypeByTime(new Date("2026-12-19T03:00:00Z")), "breakfast"); // 05:00
+  assertEquals(suggestMealTypeByTime(new Date("2026-12-19T08:30:00Z")), "snack"); // 10:30
+  assertEquals(suggestMealTypeByTime(new Date("2026-12-19T10:00:00Z")), "lunch"); // 12:00
+  assertEquals(suggestMealTypeByTime(new Date("2026-12-19T14:00:00Z")), "snack"); // 16:00
+  assertEquals(suggestMealTypeByTime(new Date("2026-12-19T15:30:00Z")), "dinner"); // 17:30
+  assertEquals(suggestMealTypeByTime(new Date("2026-12-19T19:30:00Z")), "snack"); // 21:30
+});

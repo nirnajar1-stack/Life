@@ -4,6 +4,7 @@ import '../../../../core/auth/auth_providers.dart';
 import '../../../../core/supabase/supabase_providers.dart';
 import '../../data/models/food_item_model.dart';
 import '../../data/models/health_today_summary.dart';
+import '../../data/models/meal_draft_model.dart';
 import '../../data/models/meal_package_model.dart';
 import '../../data/models/nutrition_target_model.dart';
 import '../../data/repositories/health_repository.dart';
@@ -29,6 +30,12 @@ final healthPackagesProvider = FutureProvider<List<MealPackage>>((ref) async {
   final session = ref.watch(currentAuthSessionProvider);
   if (session == null) return const [];
   return ref.watch(healthRepositoryProvider).fetchPackages();
+});
+
+final healthOpenDraftsProvider = FutureProvider<List<MealDraft>>((ref) async {
+  final session = ref.watch(currentAuthSessionProvider);
+  if (session == null) return const [];
+  return ref.watch(healthRepositoryProvider).fetchOpenDrafts();
 });
 
 final healthQuickAddItemsProvider =
@@ -80,11 +87,57 @@ class HealthActions {
     _ref.invalidate(healthTodayProvider);
     _ref.invalidate(healthFoodsProvider);
     _ref.invalidate(healthPackagesProvider);
+    _ref.invalidate(healthOpenDraftsProvider);
     await Future.wait([
       _ref.read(healthTodayProvider.future),
       _ref.read(healthFoodsProvider.future),
       _ref.read(healthPackagesProvider.future),
+      _ref.read(healthOpenDraftsProvider.future),
     ]);
+  }
+
+  Future<MealDraft> intakeFreeText(String rawText) {
+    return _repo.intakeFreeText(rawText);
+  }
+
+  Future<MealDraft> readDraft(String draftId) {
+    return _repo.readDraft(draftId);
+  }
+
+  Future<MealDraft> updateDraft({
+    required String draftId,
+    required String name,
+    required String mealType,
+    required List<MealDraftItem> items,
+  }) {
+    return _repo.updateDraft(
+      draftId: draftId,
+      name: name,
+      mealType: mealType,
+      items: items,
+    );
+  }
+
+  Future<void> discardDraft(String draftId) async {
+    await _repo.discardDraft(draftId);
+    await reloadHealth();
+  }
+
+  Future<MealCommitResult> commitDraft(String draftId) async {
+    final result = await _repo.commitDraft(draftId);
+    await reloadHealth();
+    return result;
+  }
+
+  Future<void> dismissPackageSuggestion(String patternKey) {
+    return _repo.dismissPackageSuggestion(patternKey);
+  }
+
+  Future<void> linkSavedPackage({
+    required String patternKey,
+    required String packageId,
+  }) {
+    return _repo.linkSavedPackage(patternKey: patternKey, packageId: packageId);
   }
 
   Future<void> saveFood(FoodItem food) async {
@@ -97,14 +150,14 @@ class HealthActions {
     await reloadHealth();
   }
 
-  Future<void> savePackage({
+  Future<MealPackage> savePackage({
     String? packageId,
     required String name,
     String? mealType,
     required bool isFavorite,
     required List<MealPackageItem> items,
   }) async {
-    await _repo.savePackage(
+    final saved = await _repo.savePackage(
       packageId: packageId,
       name: name,
       mealType: mealType,
@@ -112,6 +165,7 @@ class HealthActions {
       items: items,
     );
     await reloadHealth();
+    return saved;
   }
 
   Future<void> archivePackage(String id) async {
