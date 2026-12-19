@@ -412,11 +412,11 @@ begin
     ) values (
       v_user, v_log.id, v_food.id, v_food.name,
       v_quantity, v_serving_amount, v_serving_unit,
-      v_food.calories * v_factor,
-      v_food.protein_g * v_factor,
-      v_food.carbs_g * v_factor,
-      v_food.fat_g * v_factor,
-      v_food.fiber_g * v_factor,
+      round(v_food.calories * v_factor, 4),
+      round(v_food.protein_g * v_factor, 4),
+      round(v_food.carbs_g * v_factor, 4),
+      round(v_food.fat_g * v_factor, 4),
+      round(v_food.fiber_g * v_factor, 4),
       false, p_confidence
     );
 
