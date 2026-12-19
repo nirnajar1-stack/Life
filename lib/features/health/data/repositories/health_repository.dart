@@ -1,0 +1,204 @@
+import 'package:supabase_flutter/supabase_flutter.dart';
+
+import '../../domain/health_day.dart';
+import '../models/food_item_model.dart';
+import '../models/health_today_summary.dart';
+import '../models/meal_log_model.dart';
+import '../models/meal_package_model.dart';
+import '../models/nutrition_target_model.dart';
+
+class HealthRepository {
+  HealthRepository(this._client);
+
+  final SupabaseClient _client;
+
+  bool get hasSession => _client.auth.currentSession != null;
+
+  Future<HealthTodaySummary> fetchToday() async {
+    _requireSession();
+    final day = healthTodayIso();
+    final mealRows = await _client
+        .from('meal_logs')
+        .select()
+        .eq('eaten_on', day)
+        .order('eaten_at');
+    final meals = (mealRows as List)
+        .map((row) => MealLog.fromJson(Map<String, dynamic>.from(row as Map)))
+        .toList();
+    final target = await fetchActiveTarget(day);
+    return HealthTodaySummary(
+      day: day,
+      meals: meals,
+      calories: meals.fold(0, (sum, meal) => sum + meal.totalCalories),
+      proteinG: meals.fold(0, (sum, meal) => sum + meal.totalProteinG),
+      carbsG: meals.fold(0, (sum, meal) => sum + meal.totalCarbsG),
+      fatG: meals.fold(0, (sum, meal) => sum + meal.totalFatG),
+      fiberG: meals.fold(0, (sum, meal) => sum + meal.totalFiberG),
+      target: target,
+    );
+  }
+
+  Future<NutritionTarget?> fetchActiveTarget([String? day]) async {
+    _requireSession();
+    final onDay = day ?? healthTodayIso();
+    final rows = await _client
+        .from('nutrition_targets')
+        .select()
+        .lte('effective_from', onDay)
+        .order('effective_from', ascending: false)
+        .limit(1);
+    final list = rows as List;
+    if (list.isEmpty) return null;
+    return NutritionTarget.fromJson(
+        Map<String, dynamic>.from(list.first as Map));
+  }
+
+  Future<List<FoodItem>> fetchFoods({bool includeArchived = false}) async {
+    _requireSession();
+    var query = _client.from('food_items').select();
+    if (!includeArchived) query = query.eq('archived', false);
+    final rows = await query.order('name');
+    return (rows as List)
+        .map((row) => FoodItem.fromJson(Map<String, dynamic>.from(row as Map)))
+        .toList();
+  }
+
+  Future<List<MealPackage>> fetchPackages(
+      {bool includeArchived = false}) async {
+    _requireSession();
+    var query = _client.from('meal_packages').select();
+    if (!includeArchived) query = query.eq('archived', false);
+    final rows = await query.order('name');
+    final packages = (rows as List)
+        .map((row) =>
+            MealPackage.fromJson(Map<String, dynamic>.from(row as Map)))
+        .toList();
+    if (packages.isEmpty) return packages;
+
+    final itemRows = await _client
+        .from('meal_package_items')
+        .select()
+        .inFilter('package_id', packages.map((item) => item.id).toList())
+        .order('sort_order');
+    final items = (itemRows as List)
+        .map((row) => Map<String, dynamic>.from(row as Map))
+        .toList();
+    return [
+      for (final mealPackage in packages)
+        mealPackage.copyWith(
+          items: items
+              .where((item) => item['package_id'] == mealPackage.id)
+              .map(MealPackageItem.fromJson)
+              .toList(),
+        ),
+    ];
+  }
+
+  Future<void> quickAddFood(String foodItemId) async {
+    _requireSession();
+    await _client.rpc(
+      'health_quick_add_food',
+      params: {'p_food_item_id': foodItemId, 'p_quantity': 1},
+    );
+  }
+
+  Future<void> quickAddPackage(String packageId) async {
+    _requireSession();
+    await _client.rpc(
+      'health_quick_add_package',
+      params: {'p_package_id': packageId},
+    );
+  }
+
+  Future<FoodItem> saveFood(FoodItem food) async {
+    _requireSession();
+    if (food.id.isEmpty) {
+      final row = await _client
+          .from('food_items')
+          .insert(food.toWriteJson())
+          .select()
+          .single();
+      return FoodItem.fromJson(Map<String, dynamic>.from(row));
+    }
+    final row = await _client
+        .from('food_items')
+        .update(food.toWriteJson())
+        .eq('id', food.id)
+        .select()
+        .single();
+    return FoodItem.fromJson(Map<String, dynamic>.from(row));
+  }
+
+  Future<void> archiveFood(String id) async {
+    _requireSession();
+    await _client.from('food_items').update({'archived': true}).eq('id', id);
+  }
+
+  Future<MealPackage> savePackage({
+    String? packageId,
+    required String name,
+    String? mealType,
+    String? description,
+    required bool isFavorite,
+    required List<MealPackageItem> items,
+  }) async {
+    _requireSession();
+    final result = await _client.rpc(
+      'health_save_package',
+      params: {
+        'p_name': name,
+        'p_items': items.map((item) => item.toRpcJson()).toList(),
+        'p_package_id': packageId,
+        'p_meal_type': mealType,
+        'p_description': description,
+        'p_is_favorite': isFavorite,
+      },
+    );
+    final payload = Map<String, dynamic>.from(result as Map);
+    final packageJson = Map<String, dynamic>.from(payload['package'] as Map);
+    packageJson['items'] = payload['items'];
+    return MealPackage.fromJson(packageJson);
+  }
+
+  Future<void> archivePackage(String id) async {
+    _requireSession();
+    await _client.from('meal_packages').update({'archived': true}).eq('id', id);
+  }
+
+  Future<NutritionTarget> saveTargetForToday({
+    required double calories,
+    required double proteinG,
+    required double carbsG,
+    required double fatG,
+    required double fiberG,
+  }) async {
+    _requireSession();
+    final userId = _client.auth.currentUser?.id;
+    if (userId == null) {
+      throw StateError('health data requires a signed-in session');
+    }
+    final row = await _client
+        .from('nutrition_targets')
+        .upsert(
+          {
+            'user_id': userId,
+            'effective_from': healthTodayIso(),
+            'calories_target': calories,
+            'protein_target_g': proteinG,
+            'carbs_target_g': carbsG,
+            'fat_target_g': fatG,
+            'fiber_target_g': fiberG,
+          },
+          onConflict: 'user_id,effective_from',
+        )
+        .select()
+        .single();
+    return NutritionTarget.fromJson(Map<String, dynamic>.from(row));
+  }
+
+  void _requireSession() {
+    if (!hasSession) {
+      throw StateError('health data requires a signed-in session');
+    }
+  }
+}

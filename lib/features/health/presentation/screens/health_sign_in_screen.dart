@@ -6,7 +6,9 @@ import '../../../../core/supabase/supabase_providers.dart';
 import '../../../../core/theme/app_theme.dart';
 
 class HealthSignInScreen extends ConsumerStatefulWidget {
-  const HealthSignInScreen({super.key});
+  const HealthSignInScreen({super.key, this.popOnSuccess = true});
+
+  final bool popOnSuccess;
 
   @override
   ConsumerState<HealthSignInScreen> createState() => _HealthSignInScreenState();
@@ -36,7 +38,7 @@ class _HealthSignInScreenState extends ConsumerState<HealthSignInScreen> {
             password: _password.text,
           );
       if (!mounted) return;
-      Navigator.of(context).pop(true);
+      if (widget.popOnSuccess) Navigator.of(context).pop(true);
     } on AuthException catch (error) {
       setState(() => _error = error.message);
     } catch (_) {
