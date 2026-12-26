@@ -54,6 +54,14 @@ Deno.test("banana and milk split only when both sides resolve", () => {
   assertEquals(draft.items.map((item) => item.food_item_id), ["banana", "milk"]);
 });
 
+Deno.test("mixed meal keeps the catalog match and leaves the unknown part", () => {
+  const draft = resolveHealthText("בננה וחביתה", catalog);
+  assertEquals(draft.items[0].food_item_id, "banana");
+  assertEquals(draft.items[1].food_item_id, null);
+  assertEquals(draft.items[1].reason, "unresolved_item");
+  assertEquals(draft.items[1].name, "חביתה");
+});
+
 Deno.test("vav inside a word is not a separator", () => {
   const draft = resolveHealthText("שוקולד", catalog);
   assertEquals(draft.items.length, 1);
@@ -66,6 +74,15 @@ Deno.test("quantities and missing conversion", () => {
   assertEquals(resolveHealthText("1.5 בננה", catalog).items[0].quantity, 1.5);
   assertEquals(resolveHealthText("אחד בננה", catalog).items[0].quantity, 1);
   assertEquals(resolveHealthText("אחת בננה", catalog).items[0].quantity, 1);
+  assertEquals(resolveHealthText("חצי מנה של בננה", catalog).items[0].quantity, 0.5);
+  assertEquals(resolveHealthText("חצי מנה של בננה", catalog).items[0].food_item_id, "banana");
+  const slices = resolveHealthText("שתי פרוסות לחם", {
+    ...catalog,
+    foods: [...catalog.foods, { id: "bread", name: "לחם", serving_amount: 1, serving_unit: "slice", archived: false }],
+  }).items[0];
+  assertEquals(slices.food_item_id, "bread");
+  assertEquals(slices.quantity, 2);
+  assertEquals(slices.serving_unit, "slice");
   const grams = resolveHealthText("150 גרם בננה", catalog).items[0];
   assertEquals(grams.serving_unit, "gram");
   assertEquals(grams.quantity, 150);
@@ -137,6 +154,26 @@ Deno.test("approved Hebrew intake examples resolve without guessing", () => {
   const unknown = resolveHealthText("משהו שלא קיים", exampleCatalog);
   assertEquals(unknown.items[0].food_item_id, null);
   assertEquals(unknown.items[0].reason, "unresolved_item");
+
+  const longerDish = resolveHealthText("קפה הפוך בינוני", exampleCatalog);
+  assertEquals(longerDish.items[0].food_item_id, null);
+  assertEquals(longerDish.items[0].reason, "unresolved_item");
+
+  const plateCatalog: ResolverCatalog = {
+    ...exampleCatalog,
+    foods: [
+      ...exampleCatalog.foods,
+      { id: "salad", name: "סלט", serving_amount: 1, serving_unit: "unit", archived: false },
+    ],
+  };
+  const plate = resolveHealthText("שווארמה בצלחת עם אורז וסלט", plateCatalog);
+  assertEquals(plate.items.map((item) => item.food_item_id), [null, "rice", "salad"]);
+  assertEquals(plate.items[0].reason, "unresolved_item");
+
+  const proteinSnack = resolveHealthText("מעדן חלבון ובננה", catalog);
+  assertEquals(proteinSnack.items[0].food_item_id, null);
+  assertEquals(proteinSnack.items[0].reason, "unresolved_item");
+  assertEquals(proteinSnack.items[1].food_item_id, "banana");
 });
 
 Deno.test("ambiguous contains match returns candidates", () => {

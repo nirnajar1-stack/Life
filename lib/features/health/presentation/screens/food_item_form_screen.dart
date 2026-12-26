@@ -25,6 +25,7 @@ class _FoodItemFormScreenState extends ConsumerState<FoodItemFormScreen> {
   final _fiber = TextEditingController();
   var _unit = 'unit';
   var _favorite = false;
+  var _verified = false;
   var _saving = false;
   String? _error;
 
@@ -42,6 +43,7 @@ class _FoodItemFormScreenState extends ConsumerState<FoodItemFormScreen> {
     _fiber.text = food.fiberG.toString();
     _unit = food.servingUnit;
     _favorite = food.isFavorite;
+    _verified = food.isVerified;
   }
 
   @override
@@ -80,8 +82,15 @@ class _FoodItemFormScreenState extends ConsumerState<FoodItemFormScreen> {
               isFavorite: _favorite,
               usageCount: widget.food?.usageCount ?? 0,
               archived: false,
+              source: widget.food?.source ?? 'manual',
+              isVerified: widget.food?.isVerified ?? false,
+              assumptions: widget.food?.assumptions ?? const [],
+              estimatedWeightG: widget.food?.estimatedWeightG,
             ),
           );
+      if (_verified && widget.food?.estimated == true) {
+        await ref.read(healthActionsProvider).verifyFood(widget.food!.id);
+      }
       if (!mounted) return;
       Navigator.of(context).pop(true);
     } catch (_) {
@@ -153,6 +162,20 @@ class _FoodItemFormScreenState extends ConsumerState<FoodItemFormScreen> {
             keyboardType: const TextInputType.numberWithOptions(decimal: true),
             decoration: const InputDecoration(labelText: 'סיבים'),
           ),
+          if (widget.food?.estimatedWeightG != null)
+            Text('משקל משוער: ${healthGrams(widget.food!.estimatedWeightG!)} גרם'),
+          if (widget.food?.assumptions.isNotEmpty == true)
+            Text('הנחות: ${widget.food!.assumptions.join(' · ')}'),
+          if (widget.food?.estimated == true || widget.food?.isVerified == true)
+            CheckboxListTile(
+              key: const Key('health-food-verify'),
+              contentPadding: EdgeInsets.zero,
+              title: const Text('אימתתי את הערכים'),
+              value: _verified,
+              onChanged: widget.food?.isVerified == true
+                  ? null
+                  : (value) => setState(() => _verified = value ?? false),
+            ),
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
             title: const Text('מועדף'),

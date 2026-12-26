@@ -90,6 +90,8 @@ const UNIT_WORDS: Record<string, string> = {
   [normalizeHealthText("ג")]: "gram",
   [normalizeHealthText("מל")]: "ml",
   [normalizeHealthText("מ״ל")]: "ml",
+  [normalizeHealthText("פרוסה")]: "slice",
+  [normalizeHealthText("פרוסות")]: "slice",
 };
 
 function activeFoods(catalog: ResolverCatalog): CatalogFood[] {
@@ -119,6 +121,7 @@ export function parseQuantity(text: string): QuantityParse {
 
   const readNumber = (token: string): number | null => {
     if (token === "אחד" || token === "אחת") return 1;
+    if (token === "שני" || token === "שתי" || token === "שתיימ") return 2;
     if (token === "חצי") return 0.5;
     if (/^\d+(?:\.\d+)?$/.test(token)) return Number(token);
     return null;
@@ -153,6 +156,11 @@ export function parseQuantity(text: string): QuantityParse {
   }
 
   return { quantity: null, unit: null, rest: normalized };
+}
+
+function tokenPhraseIncludes(haystack: string, needle: string): boolean {
+  if (!haystack || !needle) return false;
+  return ` ${haystack} `.includes(` ${needle} `);
 }
 
 function uniqueById<T extends { id: string }>(rows: T[]): T[] {
@@ -228,7 +236,7 @@ function matchIdentity(phrase: string, catalog: ResolverCatalog): IdentityMatch 
 
   const containsFoods = activeFoods(catalog).filter((food) => {
     const name = normalizeHealthText(food.name);
-    return name.includes(normalized) || normalized.includes(name);
+    return tokenPhraseIncludes(name, normalized) || tokenPhraseIncludes(normalized, name);
   });
   if (containsFoods.length > 1) {
     return {
@@ -238,7 +246,13 @@ function matchIdentity(phrase: string, catalog: ResolverCatalog): IdentityMatch 
     };
   }
   if (containsFoods.length === 1) {
-    return { kind: "food", food: containsFoods[0], stage: "contains", confidence: 0.7 };
+    const food = containsFoods[0];
+    const name = normalizeHealthText(food.name);
+    // Extra words mean a different dish, so Gemini can estimate it.
+    if (tokenPhraseIncludes(normalized, name) && normalized !== name) {
+      return { kind: "none" };
+    }
+    return { kind: "food", food, stage: "contains", confidence: 0.7 };
   }
 
   const historyFoods = uniqueById(
@@ -339,10 +353,11 @@ function resolvePhrase(
   allowConjunctionSplit: boolean,
 ): { items: ResolvedItem[]; packageMealType: string | null; matchedPackageId: string | null } {
   const parsed = parseQuantity(phrase);
-  const identityText = parsed.rest || normalizeHealthText(phrase);
+  const identityText = stripServingPhrase(parsed.rest || normalizeHealthText(phrase));
   const match = matchIdentity(identityText, catalog);
 
-  if (match.kind === "food") {
+  const strongFood = match.kind === "food" && match.stage !== "contains" && match.stage !== "history";
+  if (strongFood && match.kind === "food") {
     return {
       items: [foodItem(match.food, parsed.quantity, parsed.unit, match.stage, match.confidence, catalog)],
       packageMealType: null,
@@ -360,10 +375,10 @@ function resolvePhrase(
     const parts = splitConjunction(identityText);
     if (parts.length > 1) {
       const resolvedParts = parts.map((part) => resolvePhrase(part, catalog, false));
-      const allResolved = resolvedParts.every((part) =>
-        part.items.length > 0 && part.items.every((item) => item.food_item_id && !item.reason)
+      const anyResolved = resolvedParts.some((part) =>
+        part.items.some((item) => item.food_item_id && !item.reason)
       );
-      if (allResolved) {
+      if (anyResolved) {
         if (parsed.quantity != null && resolvedParts[0].items.length === 1) {
           const first = resolvedParts[0].items[0];
           const food = foodById(catalog, first.food_item_id);
@@ -392,6 +407,14 @@ function resolvePhrase(
     }
   }
 
+  if (match.kind === "food") {
+    return {
+      items: [foodItem(match.food, parsed.quantity, parsed.unit, match.stage, match.confidence, catalog)],
+      packageMealType: null,
+      matchedPackageId: null,
+    };
+  }
+
   if (match.kind === "ambiguous") {
     return {
       items: [unresolvedItem(identityText || phrase, parsed.quantity, parsed.unit, "ambiguous_match", match.candidates)],
@@ -405,6 +428,13 @@ function resolvePhrase(
     packageMealType: null,
     matchedPackageId: null,
   };
+}
+
+function stripServingPhrase(identityText: string): string {
+  const tokens = identityText.split(" ").filter(Boolean);
+  if (tokens[0] !== normalizeHealthText("מנה")) return identityText;
+  const rest = tokens[1] === normalizeHealthText("של") ? tokens.slice(2) : tokens.slice(1);
+  return rest.length > 0 ? rest.join(" ") : identityText;
 }
 
 function splitConjunction(identityText: string): string[] {
@@ -491,6 +521,13 @@ export function resolveHealthText(rawText: string, catalog: ResolverCatalog): Re
       : Math.min(...confidences),
     items,
   };
+}
+
+export function unresolvedFragments(items: ResolvedItem[]): string[] {
+  return items
+    .filter((item) => item.food_item_id == null && item.reason === "unresolved_item")
+    .map((item) => item.name.trim())
+    .filter(Boolean);
 }
 
 export function reresolveDraftItems(

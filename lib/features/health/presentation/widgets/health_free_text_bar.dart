@@ -23,6 +23,7 @@ class HealthFreeTextBar extends ConsumerStatefulWidget {
 class _HealthFreeTextBarState extends ConsumerState<HealthFreeTextBar> {
   final _controller = TextEditingController();
   var _busy = false;
+  var _cancelled = false;
 
   @override
   void dispose() {
@@ -33,25 +34,44 @@ class _HealthFreeTextBarState extends ConsumerState<HealthFreeTextBar> {
   Future<void> _submit() async {
     final text = _controller.text.trim();
     if (text.isEmpty || _busy) return;
-    setState(() => _busy = true);
+    setState(() {
+      _busy = true;
+      _cancelled = false;
+    });
     try {
-      final draft = await ref.read(healthActionsProvider).intakeFreeText(text);
+      final intake = await ref.read(healthActionsProvider).intakeFreeText(text);
       if (!mounted) return;
+      if (_cancelled) {
+        await ref.read(healthActionsProvider).discardDraft(intake.draft.id);
+        return;
+      }
       _controller.clear();
       await Navigator.of(context).push(
         MaterialPageRoute(
-          builder: (_) => MealDraftReviewScreen(draft: draft),
+          builder: (_) => MealDraftReviewScreen(
+            draft: intake.draft,
+            geminiNotice: _geminiNotice(intake.geminiError),
+          ),
         ),
       );
       await ref.read(healthActionsProvider).reloadHealth();
     } catch (error) {
-      if (!mounted) return;
+      if (!mounted || _cancelled) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('פענוח הטקסט נכשל: $error')),
       );
     } finally {
       if (mounted) setState(() => _busy = false);
     }
+  }
+
+  String? _geminiNotice(String? error) {
+    if (error == null) return null;
+    return switch (error) {
+      'gemini_disabled' => 'השלמת מזונות חדשים כבויה. אפשר להשלים ידנית.',
+      'gemini_rate_limited' => 'הגעת למגבלת הניתוח. אפשר להשלים ידנית.',
+      _ => 'לא הצלחנו להעריך את המזון החסר. אפשר להשלים ידנית.',
+    };
   }
 
   @override
@@ -77,9 +97,15 @@ class _HealthFreeTextBarState extends ConsumerState<HealthFreeTextBar> {
           child: FilledButton(
             key: widget.submitKey,
             onPressed: _busy ? null : _submit,
-            child: Text(_busy ? '...' : 'פענח'),
+            child: Text(_busy ? 'מנתח...' : 'פענח'),
           ),
         ),
+        if (_busy)
+          TextButton(
+            key: const Key('health-free-text-cancel'),
+            onPressed: () => setState(() => _cancelled = true),
+            child: const Text('בטל'),
+          ),
       ],
     );
   }

@@ -16,6 +16,10 @@ class FoodItem {
     required this.usageCount,
     this.lastUsedAt,
     required this.archived,
+    this.source = 'manual',
+    this.isVerified = false,
+    this.assumptions = const [],
+    this.estimatedWeightG,
   });
 
   final String id;
@@ -32,6 +36,12 @@ class FoodItem {
   final int usageCount;
   final DateTime? lastUsedAt;
   final bool archived;
+  final String source;
+  final bool isVerified;
+  final List<String> assumptions;
+  final double? estimatedWeightG;
+
+  bool get estimated => source == 'ai_estimate' && !isVerified;
 
   factory FoodItem.fromJson(Map<String, dynamic> json) {
     return FoodItem(
@@ -49,6 +59,12 @@ class FoodItem {
       usageCount: healthInt(json['usage_count']),
       lastUsedAt: healthDateTime(json['last_used_at']),
       archived: json['archived'] as bool? ?? false,
+      source: json['source'] as String? ?? 'manual',
+      isVerified: json['is_verified'] as bool? ?? false,
+      assumptions: json['assumptions'] is List
+          ? (json['assumptions'] as List).map((item) => item.toString()).toList()
+          : const [],
+      estimatedWeightG: healthNullableDouble(json['estimated_weight_g']),
     );
   }
 
@@ -64,7 +80,6 @@ class FoodItem {
       'fat_g': fatG,
       'fiber_g': fiberG,
       'is_favorite': isFavorite,
-      'source': 'manual',
     };
   }
 }
