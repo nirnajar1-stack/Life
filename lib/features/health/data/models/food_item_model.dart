@@ -16,6 +16,7 @@ class FoodItem {
     required this.usageCount,
     this.lastUsedAt,
     required this.archived,
+    this.source = 'manual',
   });
 
   final String id;
@@ -32,6 +33,9 @@ class FoodItem {
   final int usageCount;
   final DateTime? lastUsedAt;
   final bool archived;
+  final String source;
+
+  bool get estimated => source == 'ai_estimate';
 
   factory FoodItem.fromJson(Map<String, dynamic> json) {
     return FoodItem(
@@ -49,6 +53,7 @@ class FoodItem {
       usageCount: healthInt(json['usage_count']),
       lastUsedAt: healthDateTime(json['last_used_at']),
       archived: json['archived'] as bool? ?? false,
+      source: json['source'] as String? ?? 'manual',
     );
   }
 

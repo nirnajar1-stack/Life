@@ -36,9 +36,15 @@ Deno.serve(localPort ? { port: localPort } : {}, async (req) => {
 
   try {
     const admin = serviceClient();
+    const saveItemIds = Array.isArray(body.save_item_ids)
+      ? body.save_item_ids.filter((id): id is string => typeof id === "string")
+      : [];
+    const acceptLinks = Array.isArray(body.accept_links) ? body.accept_links : [];
     const result = await callHealthRpc<Record<string, unknown>>(admin, "health_commit_draft", {
       p_user_id: user.id,
       p_draft_id: draftId,
+      p_save_item_ids: saveItemIds,
+      p_accept_links: acceptLinks,
     });
 
     if (result.ok === true) {
@@ -58,7 +64,10 @@ Deno.serve(localPort ? { port: localPort } : {}, async (req) => {
     if (error === "commit_state_invalid") {
       return jsonResponse({ error }, 500);
     }
-    if (error === "draft_changed" || error === "cannot_commit" || error === "draft_not_open") {
+    if (
+      error === "draft_changed" || error === "cannot_commit" || error === "draft_not_open" ||
+      error === "food_match_conflict"
+    ) {
       return jsonResponse(result, 409);
     }
     return jsonResponse({ error }, 400);

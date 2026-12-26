@@ -96,7 +96,7 @@ class HealthActions {
     ]);
   }
 
-  Future<MealDraft> intakeFreeText(String rawText) {
+  Future<MealIntakeResult> intakeFreeText(String rawText) {
     return _repo.intakeFreeText(rawText);
   }
 
@@ -125,8 +125,16 @@ class HealthActions {
     await reloadHealth();
   }
 
-  Future<MealCommitResult> commitDraft(String draftId) async {
-    final result = await _repo.commitDraft(draftId);
+  Future<MealCommitResult> commitDraft(
+    String draftId, {
+    List<String> saveItemIds = const [],
+    List<Map<String, String>> acceptLinks = const [],
+  }) async {
+    final result = await _repo.commitDraft(
+      draftId,
+      saveItemIds: saveItemIds,
+      acceptLinks: acceptLinks,
+    );
     await reloadHealth();
     return result;
   }
@@ -158,6 +166,7 @@ class HealthActions {
     String? mealType,
     required bool isFavorite,
     required List<MealPackageItem> items,
+    bool createFoods = false,
   }) async {
     final saved = await _repo.savePackage(
       packageId: packageId,
@@ -165,6 +174,7 @@ class HealthActions {
       mealType: mealType,
       isFavorite: isFavorite,
       items: items,
+      createFoods: createFoods,
     );
     await reloadHealth();
     return saved;

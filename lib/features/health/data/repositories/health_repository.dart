@@ -142,6 +142,7 @@ class HealthRepository {
     String? description,
     required bool isFavorite,
     required List<MealPackageItem> items,
+    bool createFoods = false,
   }) async {
     _requireSession();
     final result = await _client.rpc(
@@ -153,6 +154,7 @@ class HealthRepository {
         'p_meal_type': mealType,
         'p_description': description,
         'p_is_favorite': isFavorite,
+        'p_create_foods': createFoods,
       },
     );
     final payload = Map<String, dynamic>.from(result as Map);
@@ -228,18 +230,21 @@ class HealthRepository {
           'eaten_at': draft.eatenAt.toIso8601String(),
           'raw_text': draft.rawText,
           'requires_confirmation': draft.requiresConfirmation,
-          'can_commit': draft.items.every((item) => item.resolved),
+          'can_commit': draft.items.every((item) =>
+              item.resolved && item.nutrientsComplete && !item.needsReview),
           'block_reason': draft.blockReason,
           'matched_package_id': draft.matchedPackageId,
           'items': items
               .where((item) => item['meal_draft_id'] == draft.id)
               .map((item) {
                 final meta = item['food_item_draft'];
-                return {
+                final merged = {
                   ...item,
                   if (meta is Map) ...Map<String, dynamic>.from(meta),
-                  'resolved': item['food_item_id'] != null,
                 };
+                merged['resolved'] = item['food_item_id'] != null ||
+                    (item['calories'] != null && item['needs_review'] != true);
+                return merged;
               })
               .toList(),
         }),
@@ -257,11 +262,18 @@ class HealthRepository {
     );
   }
 
-  Future<MealDraft> intakeFreeText(String rawText) async {
+  Future<MealIntakeResult> intakeFreeText(String rawText) async {
     _requireSession();
     final payload = await _invoke('health-intake', {'raw_text': rawText});
-    return MealDraft.fromJson(
-      Map<String, dynamic>.from(payload['draft'] as Map),
+    final gemini = payload['gemini'];
+    final geminiError = gemini is Map && gemini['ok'] != true
+        ? gemini['error']?.toString()
+        : null;
+    return MealIntakeResult(
+      draft: MealDraft.fromJson(
+        Map<String, dynamic>.from(payload['draft'] as Map),
+      ),
+      geminiError: geminiError,
     );
   }
 
@@ -294,9 +306,17 @@ class HealthRepository {
     });
   }
 
-  Future<MealCommitResult> commitDraft(String draftId) async {
+  Future<MealCommitResult> commitDraft(
+    String draftId, {
+    List<String> saveItemIds = const [],
+    List<Map<String, String>> acceptLinks = const [],
+  }) async {
     _requireSession();
-    final payload = await _invoke('health-commit', {'draft_id': draftId});
+    final payload = await _invoke('health-commit', {
+      'draft_id': draftId,
+      'save_item_ids': saveItemIds,
+      'accept_links': acceptLinks,
+    });
     return MealCommitResult.fromJson(payload);
   }
 
@@ -339,6 +359,13 @@ class HealthRepository {
                   Map<String, dynamic>.from(payload['draft'] as Map),
                 )
               : null,
+          conflicts: payload['conflicts'] is List
+              ? (payload['conflicts'] as List)
+                  .map((item) => FoodMatchConflict.fromJson(
+                        Map<String, dynamic>.from(item as Map),
+                      ))
+                  .toList()
+              : const [],
         );
       }
       throw HealthFunctionException(error.reasonPhrase ?? 'function_failed');
@@ -366,10 +393,11 @@ class HealthRepository {
 }
 
 class HealthFunctionException implements Exception {
-  HealthFunctionException(this.code, {this.draft});
+  HealthFunctionException(this.code, {this.draft, this.conflicts = const []});
 
   final String code;
   final MealDraft? draft;
+  final List<FoodMatchConflict> conflicts;
 
   @override
   String toString() => code;

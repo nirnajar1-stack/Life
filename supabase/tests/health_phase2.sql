@@ -270,7 +270,7 @@ begin
 
   begin
     set local role service_role;
-    perform private.health_commit_draft(v_user_a, v_draft_id);
+    perform private.health_commit_draft(v_user_a, v_draft_id, '{}', '[]'::jsonb);
     raise exception 'service_role private commit should fail';
   exception
     when insufficient_privilege then

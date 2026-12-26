@@ -20,13 +20,7 @@ class MealPackageFormScreen extends ConsumerStatefulWidget {
   final MealPackage? mealPackage;
   final String? suggestedName;
   final String? suggestedMealType;
-  final List<
-      ({
-        String foodItemId,
-        double quantity,
-        double servingAmount,
-        String servingUnit,
-      })> suggestedItems;
+  final List<MealPackageSuggestionItem> suggestedItems;
   final String? patternKey;
 
   @override
@@ -42,6 +36,7 @@ class _MealPackageFormScreenState extends ConsumerState<MealPackageFormScreen> {
   String? _error;
   String? _savedPackageId;
   final _items = <MealPackageItem>[];
+  var _createFoods = false;
 
   @override
   void initState() {
@@ -61,10 +56,19 @@ class _MealPackageFormScreenState extends ConsumerState<MealPackageFormScreen> {
       _items.add(
         MealPackageItem(
           foodItemId: item.foodItemId,
+          name: item.name,
+          brand: item.brand,
           quantity: item.quantity,
           servingAmount: item.servingAmount,
           servingUnit: item.servingUnit,
           sortOrder: i + 1,
+          baseServingAmount: item.baseServingAmount,
+          baseServingUnit: item.baseServingUnit,
+          baseCalories: item.baseCalories,
+          baseProteinG: item.baseProteinG,
+          baseCarbsG: item.baseCarbsG,
+          baseFatG: item.baseFatG,
+          baseFiberG: item.baseFiberG,
         ),
       );
     }
@@ -81,6 +85,11 @@ class _MealPackageFormScreenState extends ConsumerState<MealPackageFormScreen> {
       setState(() => _error = 'חבילה צריכה שם ולפחות פריט אחד');
       return;
     }
+    final unsaved = _items.where((item) => item.needsFoodCreation).toList();
+    if (unsaved.isNotEmpty && !_createFoods) {
+      setState(() => _error = 'יש לאשר יצירת מזונות חדשים לפני שמירת החבילה');
+      return;
+    }
     setState(() {
       _saving = true;
       _error = null;
@@ -92,6 +101,7 @@ class _MealPackageFormScreenState extends ConsumerState<MealPackageFormScreen> {
             mealType: _mealType,
             isFavorite: _favorite,
             items: _items,
+            createFoods: _createFoods,
           );
       _savedPackageId = saved.id;
       final patternKey = widget.patternKey;
@@ -172,7 +182,11 @@ class _MealPackageFormScreenState extends ConsumerState<MealPackageFormScreen> {
           for (var i = 0; i < _items.length; i++)
             ListTile(
               contentPadding: EdgeInsets.zero,
-              title: Text(foodsById[_items[i].foodItemId]?.name ?? 'מזון'),
+              title: Text(
+                foodsById[_items[i].foodItemId]?.name ??
+                    _items[i].name ??
+                    'מזון',
+              ),
               subtitle: Text(
                 '${_items[i].quantity} × ${_items[i].servingAmount} ${_items[i].servingUnit}',
               ),
@@ -193,6 +207,14 @@ class _MealPackageFormScreenState extends ConsumerState<MealPackageFormScreen> {
                 ),
             ],
           ),
+          if (_items.any((item) => item.needsFoodCreation))
+            CheckboxListTile(
+              key: const Key('health-package-create-foods'),
+              contentPadding: EdgeInsets.zero,
+              title: const Text('צור את המזונות החדשים יחד עם החבילה'),
+              value: _createFoods,
+              onChanged: (value) => setState(() => _createFoods = value ?? false),
+            ),
           if (_error != null) ...[
             const SizedBox(height: 8),
             Text(_error!, style: const TextStyle(color: AppColors.danger)),

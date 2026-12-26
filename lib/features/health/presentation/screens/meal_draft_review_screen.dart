@@ -7,6 +7,7 @@ import '../../../../core/layout/breakpoints.dart';
 import '../../../../core/theme/app_theme.dart';
 import '../../data/models/food_item_model.dart';
 import '../../data/models/meal_draft_model.dart';
+import '../../data/models/meal_package_model.dart';
 import '../../data/repositories/health_repository.dart';
 import '../../domain/health_day.dart';
 import '../../domain/providers/health_providers.dart';
@@ -14,9 +15,14 @@ import '../health_format.dart';
 import 'meal_package_form_screen.dart';
 
 class MealDraftReviewScreen extends ConsumerStatefulWidget {
-  const MealDraftReviewScreen({super.key, required this.draft});
+  const MealDraftReviewScreen({
+    super.key,
+    required this.draft,
+    this.geminiNotice,
+  });
 
   final MealDraft draft;
+  final String? geminiNotice;
 
   @override
   ConsumerState<MealDraftReviewScreen> createState() =>
@@ -31,12 +37,16 @@ class _MealDraftReviewScreenState extends ConsumerState<MealDraftReviewScreen> {
   late DateTime _eatenAt;
   late List<MealDraftItem> _items;
   final _quantityControllers = <TextEditingController>[];
+  final _calorieControllers = <TextEditingController>[];
+  final _proteinControllers = <TextEditingController>[];
   var _busy = false;
   String? _error;
+  String? _geminiNotice;
 
   @override
   void initState() {
     super.initState();
+    _geminiNotice = widget.geminiNotice;
     _applyDraft(widget.draft);
     _name = TextEditingController(text: _draft.name);
   }
@@ -44,10 +54,21 @@ class _MealDraftReviewScreenState extends ConsumerState<MealDraftReviewScreen> {
   @override
   void dispose() {
     _name.dispose();
-    for (final controller in _quantityControllers) {
+    _disposeItemControllers();
+    super.dispose();
+  }
+
+  void _disposeItemControllers() {
+    for (final controller in [
+      ..._quantityControllers,
+      ..._calorieControllers,
+      ..._proteinControllers,
+    ]) {
       controller.dispose();
     }
-    super.dispose();
+    _quantityControllers.clear();
+    _calorieControllers.clear();
+    _proteinControllers.clear();
   }
 
   void _applyDraft(MealDraft draft) {
@@ -56,25 +77,47 @@ class _MealDraftReviewScreenState extends ConsumerState<MealDraftReviewScreen> {
     _mealTypeChanged = false;
     _eatenAt = draft.eatenAt;
     _items = [...draft.items];
-    for (final controller in _quantityControllers) {
-      controller.dispose();
-    }
-    _quantityControllers
-      ..clear()
-      ..addAll([
-        for (final item in _items)
-          TextEditingController(text: healthGrams(item.quantity)),
-      ]);
+    _disposeItemControllers();
+    _quantityControllers.addAll([
+      for (final item in _items)
+        TextEditingController(text: healthGrams(item.quantity)),
+    ]);
+    _calorieControllers.addAll([
+      for (final item in _items)
+        TextEditingController(
+          text: item.calories == null ? '' : healthGrams(item.calories!),
+        ),
+    ]);
+    _proteinControllers.addAll([
+      for (final item in _items)
+        TextEditingController(
+          text: item.proteinG == null ? '' : healthGrams(item.proteinG!),
+        ),
+    ]);
   }
 
-  List<MealDraftItem> _itemsWithEditedQuantities() {
+  List<MealDraftItem> _itemsWithEdits() {
     return [
       for (var i = 0; i < _items.length; i++)
-        _items[i].copyWith(
-          quantity: double.tryParse(_quantityControllers[i].text.trim()) ??
-              _items[i].quantity,
-        ),
+        _editedItem(i),
     ];
+  }
+
+  MealDraftItem _editedItem(int index) {
+    final item = _items[index];
+    final quantity =
+        double.tryParse(_quantityControllers[index].text.trim()) ?? item.quantity;
+    final caloriesText = _calorieControllers[index].text.trim();
+    final proteinText = _proteinControllers[index].text.trim();
+    final calories = caloriesText.isEmpty ? null : double.tryParse(caloriesText);
+    final protein = proteinText.isEmpty ? null : double.tryParse(proteinText);
+    final nutrientsChanged = calories != item.calories || protein != item.proteinG;
+    return item.copyWith(
+      quantity: quantity,
+      calories: nutrientsChanged ? calories : item.calories,
+      proteinG: nutrientsChanged ? protein : item.proteinG,
+      manualEdit: nutrientsChanged || item.manualEdit,
+    );
   }
 
   Future<void> _saveEdits() async {
@@ -87,7 +130,7 @@ class _MealDraftReviewScreenState extends ConsumerState<MealDraftReviewScreen> {
             draftId: _draft.id,
             name: _name.text.trim(),
             mealType: _mealTypeChanged ? _mealType : null,
-            items: _itemsWithEditedQuantities(),
+            items: _itemsWithEdits(),
             eatenAt: _eatenAt,
           );
       if (!mounted) return;
@@ -99,13 +142,19 @@ class _MealDraftReviewScreenState extends ConsumerState<MealDraftReviewScreen> {
     }
   }
 
-  Future<void> _commit() async {
+  Future<void> _commit({List<Map<String, String>> acceptLinks = const []}) async {
     await _saveEdits();
     if (!mounted || !_draft.canCommit) return;
     setState(() => _busy = true);
     try {
-      final result =
-          await ref.read(healthActionsProvider).commitDraft(_draft.id);
+      final result = await ref.read(healthActionsProvider).commitDraft(
+            _draft.id,
+            saveItemIds: [
+              for (final item in _items)
+                if (item.saveToLibrary && item.id.isNotEmpty) item.id,
+            ],
+            acceptLinks: acceptLinks,
+          );
       if (!mounted) return;
       if (result.packageSuggestion != null) {
         await _handleSuggestion(result.packageSuggestion!);
@@ -113,7 +162,20 @@ class _MealDraftReviewScreenState extends ConsumerState<MealDraftReviewScreen> {
       if (!mounted) return;
       Navigator.of(context).pop(true);
     } on HealthFunctionException catch (error) {
-      if (error.code == 'draft_changed' && error.draft != null) {
+      if (error.code == 'food_match_conflict' && error.conflicts.isNotEmpty) {
+        final accepted = await _confirmConflicts(error.conflicts);
+        if (accepted == true && mounted) {
+          await _commit(acceptLinks: [
+            for (final conflict in error.conflicts)
+              {
+                'draft_item_id': conflict.draftItemId,
+                'food_item_id': conflict.foodItemId,
+              },
+          ]);
+        } else if (mounted) {
+          setState(() => _error = 'הארוחה לא אושרה. אפשר לשנות את שם המזון או לאשר את ההתאמה.');
+        }
+      } else if (error.code == 'draft_changed' && error.draft != null) {
         setState(() {
           _applyDraft(error.draft!);
           _error = 'הערכים השתנו. צריך לאשר שוב.';
@@ -126,6 +188,31 @@ class _MealDraftReviewScreenState extends ConsumerState<MealDraftReviewScreen> {
     } finally {
       if (mounted) setState(() => _busy = false);
     }
+  }
+
+  Future<bool?> _confirmConflicts(List<FoodMatchConflict> conflicts) {
+    return showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('נמצא מזון קיים עם ערכים אחרים'),
+        content: Text(
+          conflicts
+              .map((conflict) =>
+                  '${conflict.name}: ${healthKcalLabel(conflict.calories)} למנה של ${healthGrams(conflict.servingAmount)} ${healthServingUnitLabel(conflict.servingUnit)}')
+              .join('\n'),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('חזרה לעריכה'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('קשר למזון הקיים'),
+          ),
+        ],
+      ),
+    );
   }
 
   Future<void> _handleSuggestion(PackageSuggestion suggestion) async {
@@ -160,13 +247,21 @@ class _MealDraftReviewScreenState extends ConsumerState<MealDraftReviewScreen> {
           suggestedMealType: _mealType,
           suggestedItems: [
             for (final item in _items)
-              if (item.foodItemId != null)
-                (
-                  foodItemId: item.foodItemId!,
-                  quantity: item.quantity,
-                  servingAmount: item.servingAmount,
-                  servingUnit: item.servingUnit,
-                ),
+              MealPackageSuggestionItem(
+                foodItemId: item.foodItemId,
+                name: item.name,
+                brand: item.brand,
+                quantity: item.quantity,
+                servingAmount: item.servingAmount,
+                servingUnit: item.servingUnit,
+                baseServingAmount: item.baseServingAmount,
+                baseServingUnit: item.baseServingUnit,
+                baseCalories: item.baseCalories,
+                baseProteinG: item.baseProteinG,
+                baseCarbsG: item.baseCarbsG,
+                baseFatG: item.baseFatG,
+                baseFiberG: item.baseFiberG,
+              ),
           ],
           patternKey: suggestion.patternKey,
         ),
@@ -223,6 +318,7 @@ class _MealDraftReviewScreenState extends ConsumerState<MealDraftReviewScreen> {
             for (final food in foods)
               ListTile(
                 title: Text(food.name),
+                subtitle: food.estimated ? const Text('משוער') : null,
                 onTap: () => Navigator.pop(context, food),
               ),
           ],
@@ -267,15 +363,19 @@ class _MealDraftReviewScreenState extends ConsumerState<MealDraftReviewScreen> {
           quantity: 1,
           servingAmount: food.servingAmount,
           servingUnit: food.servingUnit,
-          calories: 0,
-          proteinG: 0,
-          carbsG: 0,
-          fatG: 0,
-          fiberG: 0,
+          calories: food.calories,
+          proteinG: food.proteinG,
+          carbsG: food.carbsG,
+          fatG: food.fatG,
+          fiberG: food.fiberG,
           resolved: true,
+          estimated: food.estimated,
+          nutritionSource: food.estimated ? 'ai_estimate' : 'catalog',
         ),
       );
       _quantityControllers.add(TextEditingController(text: '1'));
+      _calorieControllers.add(TextEditingController(text: healthGrams(food.calories)));
+      _proteinControllers.add(TextEditingController(text: healthGrams(food.proteinG)));
     });
     await _saveEdits();
   }
@@ -284,6 +384,8 @@ class _MealDraftReviewScreenState extends ConsumerState<MealDraftReviewScreen> {
     setState(() {
       _items.removeAt(index);
       _quantityControllers.removeAt(index).dispose();
+      _calorieControllers.removeAt(index).dispose();
+      _proteinControllers.removeAt(index).dispose();
     });
     await _saveEdits();
   }
@@ -292,10 +394,7 @@ class _MealDraftReviewScreenState extends ConsumerState<MealDraftReviewScreen> {
   Widget build(BuildContext context) {
     final wall = jerusalemDateTime(_eatenAt);
     final timeLabel = DateFormat('HH:mm').format(wall);
-    final totals = _items.fold<_DraftTotals>(
-      const _DraftTotals(),
-      (sum, item) => sum.add(item),
-    );
+    final totals = _DraftTotals.fromItems(_items);
 
     return Scaffold(
       backgroundColor: AppColors.surface,
@@ -303,65 +402,73 @@ class _MealDraftReviewScreenState extends ConsumerState<MealDraftReviewScreen> {
       body: AppLayout.constrain(
         context: context,
         child: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
-        children: [
-          Text(
-            _draft.rawText ?? _draft.name,
-            key: const Key('health-draft-raw'),
-            style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 20),
-          ),
-          const SizedBox(height: 12),
-          const Text('שם'),
-          const SizedBox(height: 6),
-          TextField(
-            key: const Key('health-draft-name'),
-            controller: _name,
-          ),
-          const SizedBox(height: 12),
-          const Text('שעת אכילה'),
-          const SizedBox(height: 6),
-          OutlinedButton(
-            key: const Key('health-draft-time'),
-            onPressed: _busy ? null : _pickTime,
-            child: Text(timeLabel),
-          ),
-          const SizedBox(height: 12),
-          const Text('סוג ארוחה'),
-          const SizedBox(height: 6),
-          DropdownButtonFormField<String>(
-            key: ValueKey('health-draft-meal-type-$_mealType'),
-            initialValue: _mealType,
-            items: [
-              for (final type in healthMealTypes)
-                DropdownMenuItem(
-                  value: type,
-                  child: Text(healthMealTypeLabel(type)),
-                ),
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
+          children: [
+            Text(
+              _draft.rawText ?? _draft.name,
+              key: const Key('health-draft-raw'),
+              style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 20),
+            ),
+            if (_geminiNotice != null) ...[
+              const SizedBox(height: 8),
+              Text(
+                _geminiNotice!,
+                key: const Key('health-draft-gemini'),
+                style: const TextStyle(color: AppColors.warning),
+              ),
             ],
-            onChanged: (value) => setState(() {
-              _mealType = value ?? _mealType;
-              _mealTypeChanged = true;
-            }),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            'מקור סוג הארוחה: ${healthMealTypeSourceLabel(_draft.mealTypeSource)}',
-            key: const Key('health-draft-meal-source'),
-            style: const TextStyle(color: AppColors.muted),
-          ),
-          const SizedBox(height: 16),
-          for (var i = 0; i < _items.length; i++) _itemCard(i),
-          TextButton(
-            key: const Key('health-draft-add-item'),
-            onPressed: _busy ? null : _addItem,
-            child: const Text('הוסף פריט'),
-          ),
-          OutlinedButton(
-            key: const Key('health-draft-update'),
-            onPressed: _busy ? null : _saveEdits,
-            child: const Text('עדכן טיוטה'),
-          ),
-        ],
+            const SizedBox(height: 12),
+            const Text('שם'),
+            const SizedBox(height: 6),
+            TextField(
+              key: const Key('health-draft-name'),
+              controller: _name,
+            ),
+            const SizedBox(height: 12),
+            const Text('שעת אכילה'),
+            const SizedBox(height: 6),
+            OutlinedButton(
+              key: const Key('health-draft-time'),
+              onPressed: _busy ? null : _pickTime,
+              child: Text(timeLabel),
+            ),
+            const SizedBox(height: 12),
+            const Text('סוג ארוחה'),
+            const SizedBox(height: 6),
+            DropdownButtonFormField<String>(
+              key: ValueKey('health-draft-meal-type-$_mealType'),
+              initialValue: _mealType,
+              items: [
+                for (final type in healthMealTypes)
+                  DropdownMenuItem(
+                    value: type,
+                    child: Text(healthMealTypeLabel(type)),
+                  ),
+              ],
+              onChanged: (value) => setState(() {
+                _mealType = value ?? _mealType;
+                _mealTypeChanged = true;
+              }),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'מקור סוג הארוחה: ${healthMealTypeSourceLabel(_draft.mealTypeSource)}',
+              key: const Key('health-draft-meal-source'),
+              style: const TextStyle(color: AppColors.muted),
+            ),
+            const SizedBox(height: 16),
+            for (var i = 0; i < _items.length; i++) _itemCard(i),
+            TextButton(
+              key: const Key('health-draft-add-item'),
+              onPressed: _busy ? null : _addItem,
+              child: const Text('הוסף פריט'),
+            ),
+            OutlinedButton(
+              key: const Key('health-draft-update'),
+              onPressed: _busy ? null : _saveEdits,
+              child: const Text('עדכן טיוטה'),
+            ),
+          ],
         ),
       ),
       bottomNavigationBar: SafeArea(
@@ -379,7 +486,9 @@ class _MealDraftReviewScreenState extends ConsumerState<MealDraftReviewScreen> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   Text(
-                    'סיכום: ${healthKcalLabel(totals.calories)} · ${healthGrams(totals.proteinG)}g חלבון · ${healthGrams(totals.carbsG)}g פחמימות · ${healthGrams(totals.fatG)}g שומן · ${healthGrams(totals.fiberG)}g סיבים',
+                    totals.complete
+                        ? 'סיכום: ${healthKcalLabel(totals.calories!)} · ${healthGrams(totals.proteinG!)}g חלבון · ${healthGrams(totals.carbsG!)}g פחמימות · ${healthGrams(totals.fatG!)}g שומן · ${healthGrams(totals.fiberG!)}g סיבים'
+                        : 'סיכום חלקי: חסרים ערכים, אין להציג אותו כסיכום מלא',
                     key: const Key('health-draft-summary'),
                     style: const TextStyle(fontWeight: FontWeight.w800),
                   ),
@@ -401,12 +510,13 @@ class _MealDraftReviewScreenState extends ConsumerState<MealDraftReviewScreen> {
                       width: double.infinity,
                       child: FilledButton(
                         key: const Key('health-draft-commit'),
-                        onPressed: _busy || !_draft.canCommit ? null : _commit,
+                        onPressed: _busy || !_draft.canCommit ? null : () => _commit(),
                         child: Text(_busy ? 'שומר...' : 'אשר ארוחה'),
                       ),
                     ),
                   ),
                   TextButton(
+                    key: const Key('health-draft-discard'),
                     onPressed: _busy ? null : _discard,
                     child: const Text('בטל טיוטה'),
                   ),
@@ -435,15 +545,25 @@ class _MealDraftReviewScreenState extends ConsumerState<MealDraftReviewScreen> {
                     style: const TextStyle(fontWeight: FontWeight.w800),
                   ),
                 ),
-                if (!item.resolved)
+                if (!item.resolved || item.needsReview)
                   const Icon(Icons.help_outline, color: AppColors.warning),
               ],
             ),
+            if (item.estimated)
+              const Text(
+                'משוער',
+                key: Key('health-draft-estimated'),
+                style: TextStyle(color: AppColors.warning, fontWeight: FontWeight.w700),
+              ),
             if (!item.resolved)
               Text(
                 item.reason == 'ambiguous_match' ? 'לא ודאי' : 'לא זוהה',
                 style: const TextStyle(color: AppColors.warning),
               ),
+            if (item.estimatedWeightG != null)
+              Text('משקל משוער: ${healthGrams(item.estimatedWeightG!)} גרם'),
+            if (item.assumptions.isNotEmpty)
+              Text('הנחות: ${item.assumptions.join(' · ')}'),
             const SizedBox(height: 8),
             TextField(
               key: Key('health-draft-qty-$index'),
@@ -451,15 +571,41 @@ class _MealDraftReviewScreenState extends ConsumerState<MealDraftReviewScreen> {
               keyboardType: const TextInputType.numberWithOptions(decimal: true),
               decoration: InputDecoration(
                 labelText:
-                    'כמות · ${healthGrams(item.servingAmount)} ${healthServingUnitLabel(item.servingUnit)}',
+                    'כמות × ${healthGrams(item.servingAmount)} ${healthServingUnitLabel(item.servingUnit)}',
               ),
+            ),
+            const SizedBox(height: 8),
+            TextField(
+              key: Key('health-draft-calories-$index'),
+              controller: _calorieControllers[index],
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              decoration: const InputDecoration(labelText: 'קלוריות'),
+            ),
+            const SizedBox(height: 8),
+            TextField(
+              key: Key('health-draft-protein-$index'),
+              controller: _proteinControllers[index],
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              decoration: const InputDecoration(labelText: 'חלבון'),
             ),
             const SizedBox(height: 6),
             Text(
-              item.resolved
-                  ? '${healthKcalLabel(item.calories)} · ${healthGrams(item.proteinG)}g חלבון · ${healthGrams(item.carbsG)}g פחמימות · ${healthGrams(item.fatG)}g שומן · ${healthGrams(item.fiberG)}g סיבים'
-                  : 'אין ערכים תזונתיים עד לבחירת מזון',
+              item.nutrientsComplete
+                  ? '${healthOptionalKcal(item.calories)} · ${healthOptionalGrams(item.proteinG)} חלבון · ${healthOptionalGrams(item.carbsG)} פחמימות · ${healthOptionalGrams(item.fatG)} שומן · ${healthOptionalGrams(item.fiberG)} סיבים'
+                  : 'חסרים ערכים תזונתיים',
             ),
+            if (item.foodItemId == null)
+              CheckboxListTile(
+                key: Key('health-draft-save-$index'),
+                contentPadding: EdgeInsets.zero,
+                title: const Text('שמור מזון זה לשימוש חוזר'),
+                value: item.saveToLibrary,
+                onChanged: _busy
+                    ? null
+                    : (value) => setState(() {
+                          _items[index] = item.copyWith(saveToLibrary: value ?? false);
+                        }),
+              ),
             if (item.candidates.isNotEmpty)
               Wrap(
                 spacing: 8,
@@ -495,26 +641,32 @@ class _MealDraftReviewScreenState extends ConsumerState<MealDraftReviewScreen> {
 
 class _DraftTotals {
   const _DraftTotals({
-    this.calories = 0,
-    this.proteinG = 0,
-    this.carbsG = 0,
-    this.fatG = 0,
-    this.fiberG = 0,
+    required this.complete,
+    this.calories,
+    this.proteinG,
+    this.carbsG,
+    this.fatG,
+    this.fiberG,
   });
 
-  final double calories;
-  final double proteinG;
-  final double carbsG;
-  final double fatG;
-  final double fiberG;
+  final bool complete;
+  final double? calories;
+  final double? proteinG;
+  final double? carbsG;
+  final double? fatG;
+  final double? fiberG;
 
-  _DraftTotals add(MealDraftItem item) {
+  factory _DraftTotals.fromItems(List<MealDraftItem> items) {
+    if (items.isEmpty || items.any((item) => !item.nutrientsComplete)) {
+      return const _DraftTotals(complete: false);
+    }
     return _DraftTotals(
-      calories: calories + item.calories,
-      proteinG: proteinG + item.proteinG,
-      carbsG: carbsG + item.carbsG,
-      fatG: fatG + item.fatG,
-      fiberG: fiberG + item.fiberG,
+      complete: true,
+      calories: items.fold<double>(0, (sum, item) => sum + item.calories!),
+      proteinG: items.fold<double>(0, (sum, item) => sum + item.proteinG!),
+      carbsG: items.fold<double>(0, (sum, item) => sum + item.carbsG!),
+      fatG: items.fold<double>(0, (sum, item) => sum + item.fatG!),
+      fiberG: items.fold<double>(0, (sum, item) => sum + item.fiberG!),
     );
   }
 }

@@ -2,22 +2,44 @@ import 'health_parse.dart';
 
 class MealPackageItem {
   const MealPackageItem({
-    required this.foodItemId,
+    this.foodItemId,
+    this.name,
+    this.brand,
     required this.quantity,
     required this.servingAmount,
     required this.servingUnit,
     required this.sortOrder,
+    this.baseServingAmount,
+    this.baseServingUnit,
+    this.baseCalories,
+    this.baseProteinG,
+    this.baseCarbsG,
+    this.baseFatG,
+    this.baseFiberG,
   });
 
-  final String foodItemId;
+  final String? foodItemId;
+  final String? name;
+  final String? brand;
   final double quantity;
   final double servingAmount;
   final String servingUnit;
   final int sortOrder;
+  final double? baseServingAmount;
+  final String? baseServingUnit;
+  final double? baseCalories;
+  final double? baseProteinG;
+  final double? baseCarbsG;
+  final double? baseFatG;
+  final double? baseFiberG;
+
+  bool get needsFoodCreation => foodItemId == null || foodItemId!.isEmpty;
 
   factory MealPackageItem.fromJson(Map<String, dynamic> json) {
     return MealPackageItem(
-      foodItemId: json['food_item_id'] as String,
+      foodItemId: json['food_item_id'] as String?,
+      name: json['name'] as String?,
+      brand: json['brand'] as String?,
       quantity: healthDouble(json['quantity']),
       servingAmount: healthDouble(json['serving_amount']),
       servingUnit: json['serving_unit'] as String,
@@ -28,11 +50,52 @@ class MealPackageItem {
   Map<String, dynamic> toRpcJson() {
     return {
       'food_item_id': foodItemId,
+      'name': name,
+      'brand': brand,
       'quantity': quantity,
       'serving_amount': servingAmount,
       'serving_unit': servingUnit,
+      'base_serving_amount': baseServingAmount,
+      'base_serving_unit': baseServingUnit,
+      'base_calories': baseCalories,
+      'base_protein_g': baseProteinG,
+      'base_carbs_g': baseCarbsG,
+      'base_fat_g': baseFatG,
+      'base_fiber_g': baseFiberG,
     };
   }
+}
+
+class MealPackageSuggestionItem {
+  const MealPackageSuggestionItem({
+    this.foodItemId,
+    required this.name,
+    this.brand,
+    required this.quantity,
+    required this.servingAmount,
+    required this.servingUnit,
+    this.baseServingAmount,
+    this.baseServingUnit,
+    this.baseCalories,
+    this.baseProteinG,
+    this.baseCarbsG,
+    this.baseFatG,
+    this.baseFiberG,
+  });
+
+  final String? foodItemId;
+  final String name;
+  final String? brand;
+  final double quantity;
+  final double servingAmount;
+  final String servingUnit;
+  final double? baseServingAmount;
+  final String? baseServingUnit;
+  final double? baseCalories;
+  final double? baseProteinG;
+  final double? baseCarbsG;
+  final double? baseFatG;
+  final double? baseFiberG;
 }
 
 class MealPackage {

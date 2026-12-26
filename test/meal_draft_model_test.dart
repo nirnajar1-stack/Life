@@ -41,6 +41,28 @@ void main() {
     expect(draft.items.single.toUpdateJson()['serving_amount'], 1);
   });
 
+  test('missing nutrients stay missing instead of becoming zero', () {
+    final item = MealDraftItem.fromJson({
+      'id': 'item-2',
+      'name': 'מזון לא ידוע',
+      'quantity': 1,
+      'serving_amount': 1,
+      'serving_unit': 'unit',
+      'calories': null,
+      'protein_g': null,
+      'carbs_g': null,
+      'fat_g': null,
+      'fiber_g': null,
+      'resolved': false,
+      'estimated': true,
+      'needs_review': true,
+    });
+
+    expect(item.calories, isNull);
+    expect(item.nutrientsComplete, isFalse);
+    expect(item.estimated, isTrue);
+  });
+
   test('maps commit replay and package suggestion', () {
     final result = MealCommitResult.fromJson({
       'idempotent_replay': true,
