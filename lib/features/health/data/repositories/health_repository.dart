@@ -3,6 +3,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../domain/health_day.dart';
 import '../models/food_item_model.dart';
 import '../models/health_today_summary.dart';
+import '../models/meal_draft_model.dart';
 import '../models/meal_log_model.dart';
 import '../models/meal_package_model.dart';
 import '../models/nutrition_target_model.dart';
@@ -196,9 +197,180 @@ class HealthRepository {
     return NutritionTarget.fromJson(Map<String, dynamic>.from(row));
   }
 
+  Future<List<MealDraft>> fetchOpenDrafts() async {
+    _requireSession();
+    final rows = await _client
+        .from('meal_drafts')
+        .select()
+        .eq('status', 'open')
+        .order('created_at', ascending: false);
+    final drafts = (rows as List)
+        .map((row) => MealDraft.fromJson(Map<String, dynamic>.from(row as Map)))
+        .toList();
+    if (drafts.isEmpty) return drafts;
+
+    final itemRows = await _client
+        .from('meal_draft_items')
+        .select()
+        .inFilter('meal_draft_id', drafts.map((draft) => draft.id).toList())
+        .order('sort_order');
+    final items = (itemRows as List)
+        .map((row) => Map<String, dynamic>.from(row as Map))
+        .toList();
+    return [
+      for (final draft in drafts)
+        MealDraft.fromJson({
+          'id': draft.id,
+          'status': draft.status,
+          'name': draft.name,
+          'meal_type': draft.mealType,
+          'meal_type_source': draft.mealTypeSource,
+          'eaten_at': draft.eatenAt.toIso8601String(),
+          'raw_text': draft.rawText,
+          'requires_confirmation': draft.requiresConfirmation,
+          'can_commit': draft.items.every((item) => item.resolved),
+          'block_reason': draft.blockReason,
+          'matched_package_id': draft.matchedPackageId,
+          'items': items
+              .where((item) => item['meal_draft_id'] == draft.id)
+              .map((item) {
+                final meta = item['food_item_draft'];
+                return {
+                  ...item,
+                  if (meta is Map) ...Map<String, dynamic>.from(meta),
+                  'resolved': item['food_item_id'] != null,
+                };
+              })
+              .toList(),
+        }),
+    ];
+  }
+
+  Future<MealDraft> readDraft(String draftId) async {
+    _requireSession();
+    final payload = await _invoke('health-draft', {
+      'action': 'read',
+      'draft_id': draftId,
+    });
+    return MealDraft.fromJson(
+      Map<String, dynamic>.from(payload['draft'] as Map),
+    );
+  }
+
+  Future<MealDraft> intakeFreeText(String rawText) async {
+    _requireSession();
+    final payload = await _invoke('health-intake', {'raw_text': rawText});
+    return MealDraft.fromJson(
+      Map<String, dynamic>.from(payload['draft'] as Map),
+    );
+  }
+
+  Future<MealDraft> updateDraft({
+    required String draftId,
+    required String name,
+    String? mealType,
+    required List<MealDraftItem> items,
+    DateTime? eatenAt,
+  }) async {
+    _requireSession();
+    final payload = await _invoke('health-draft', {
+      'action': 'update',
+      'draft_id': draftId,
+      'name': name,
+      if (mealType != null) 'meal_type': mealType,
+      if (eatenAt != null) 'eaten_at': eatenAt.toUtc().toIso8601String(),
+      'items': items.map((item) => item.toUpdateJson()).toList(),
+    });
+    return MealDraft.fromJson(
+      Map<String, dynamic>.from(payload['draft'] as Map),
+    );
+  }
+
+  Future<void> discardDraft(String draftId) async {
+    _requireSession();
+    await _invoke('health-draft', {
+      'action': 'discard',
+      'draft_id': draftId,
+    });
+  }
+
+  Future<MealCommitResult> commitDraft(String draftId) async {
+    _requireSession();
+    final payload = await _invoke('health-commit', {'draft_id': draftId});
+    return MealCommitResult.fromJson(payload);
+  }
+
+  Future<void> dismissPackageSuggestion(String patternKey) async {
+    _requireSession();
+    await _invoke('health-draft', {
+      'action': 'dismiss_package_suggestion',
+      'pattern_key': patternKey,
+    });
+  }
+
+  Future<void> linkSavedPackage({
+    required String patternKey,
+    required String packageId,
+  }) async {
+    _requireSession();
+    await _invoke('health-draft', {
+      'action': 'link_saved_package',
+      'pattern_key': patternKey,
+      'package_id': packageId,
+    });
+  }
+
+  Future<Map<String, dynamic>> _invoke(
+    String name,
+    Map<String, dynamic> body,
+  ) async {
+    try {
+      final response = await _client.functions.invoke(name, body: body);
+      return _payloadFrom(response.data);
+    } on FunctionException catch (error) {
+      final details = error.details;
+      if (details is Map) {
+        final payload = Map<String, dynamic>.from(details);
+        throw HealthFunctionException(
+          (payload['error'] ?? error.reasonPhrase ?? 'function_failed')
+              .toString(),
+          draft: payload['draft'] is Map
+              ? MealDraft.fromJson(
+                  Map<String, dynamic>.from(payload['draft'] as Map),
+                )
+              : null,
+        );
+      }
+      throw HealthFunctionException(error.reasonPhrase ?? 'function_failed');
+    }
+  }
+
+  Map<String, dynamic> _payloadFrom(dynamic data) {
+    if (data is Map) {
+      final payload = Map<String, dynamic>.from(data);
+      if (payload['error'] != null &&
+          payload['draft'] == null &&
+          payload['meal_log'] == null) {
+        throw HealthFunctionException(payload['error'].toString());
+      }
+      return payload;
+    }
+    throw StateError('health function returned an unexpected payload');
+  }
+
   void _requireSession() {
     if (!hasSession) {
       throw StateError('health data requires a signed-in session');
     }
   }
+}
+
+class HealthFunctionException implements Exception {
+  HealthFunctionException(this.code, {this.draft});
+
+  final String code;
+  final MealDraft? draft;
+
+  @override
+  String toString() => code;
 }

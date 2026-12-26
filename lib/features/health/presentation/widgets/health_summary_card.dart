@@ -8,6 +8,7 @@ import '../health_format.dart';
 import '../health_routes.dart';
 import '../screens/health_sign_in_screen.dart';
 import 'health_add_food_sheet.dart';
+import 'health_free_text_bar.dart';
 
 class HealthSummaryCard extends ConsumerWidget {
   const HealthSummaryCard({super.key});
@@ -125,6 +126,12 @@ class HealthSummaryCard extends ConsumerWidget {
                   child: const Text('הגדרת יעדים'),
                 ),
               ],
+              const SizedBox(height: 12),
+              const HealthFreeTextBar(
+                fieldKey: Key('health-home-free-text'),
+                submitKey: Key('health-home-free-text-submit'),
+                submitIdentifier: 'health-home-free-text-submit',
+              ),
               const SizedBox(height: 8),
               Align(
                 alignment: Alignment.centerLeft,

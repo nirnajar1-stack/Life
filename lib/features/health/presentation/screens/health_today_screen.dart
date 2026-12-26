@@ -10,8 +10,10 @@ import '../health_format.dart';
 import '../health_routes.dart';
 import '../widgets/health_add_food_sheet.dart';
 import '../widgets/health_auth_gate.dart';
+import '../widgets/health_free_text_bar.dart';
 import '../widgets/health_quick_add_strip.dart';
 import '../widgets/meal_timeline.dart';
+import 'meal_draft_review_screen.dart';
 
 class HealthTodayScreen extends ConsumerWidget {
   const HealthTodayScreen({super.key});
@@ -68,6 +70,8 @@ class _HealthTodayBody extends ConsumerWidget {
         final date = DateTime.parse(today.day);
         final header = DateFormat('EEEE, d בMMMM', 'he').format(date);
         final target = today.target;
+        final openDrafts =
+            ref.watch(healthOpenDraftsProvider).valueOrNull ?? const [];
         return AppLayout.constrain(
           context: context,
           child: ListView(
@@ -137,13 +141,38 @@ class _HealthTodayBody extends ConsumerWidget {
                           const SizedBox(height: 6),
                           Text(
                             healthLtr(
-                              '${healthKcal(today.remainingCalories ?? 0)} kcal · ${healthGrams(today.remainingProteinG ?? 0)}g חלבון',
+                              '${healthKcalLabel(today.remainingCalories ?? 0)} · ${healthGrams(today.remainingProteinG ?? 0)}g חלבון',
                             ),
                             key: const Key('health-remaining'),
                           ),
                         ],
                       ),
               ),
+              const SizedBox(height: 16),
+              const HealthFreeTextBar(),
+              if (openDrafts.isNotEmpty) ...[
+                const SizedBox(height: 12),
+                Semantics(
+                  identifier: 'health-open-draft',
+                  button: true,
+                  child: OutlinedButton(
+                    key: const Key('health-open-draft'),
+                    onPressed: () async {
+                      final draft = await ref
+                          .read(healthActionsProvider)
+                          .readDraft(openDrafts.first.id);
+                      if (!context.mounted) return;
+                      await Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) => MealDraftReviewScreen(draft: draft),
+                        ),
+                      );
+                      await ref.read(healthActionsProvider).reloadHealth();
+                    },
+                    child: Text('יש טיוטה פתוחה: ${openDrafts.first.name}'),
+                  ),
+                ),
+              ],
               const SizedBox(height: 16),
               const Text(
                 'הוספה מהירה',

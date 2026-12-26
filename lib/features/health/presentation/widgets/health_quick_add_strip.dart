@@ -41,7 +41,7 @@ class HealthQuickAddStrip extends ConsumerWidget {
                 child: ActionChip(
                   key: Key('health-quick-add-${item.id}'),
                   label: Text(
-                    '${item.name} · ${healthKcal(item.calories)}',
+                    '${item.name} · ${healthKcalLabel(item.calories)}',
                   ),
                   onPressed: () => runHealthQuickAdd(context, ref, item),
                 ),

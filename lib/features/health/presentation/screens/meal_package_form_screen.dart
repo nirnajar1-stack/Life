@@ -8,9 +8,26 @@ import '../../domain/providers/health_providers.dart';
 import '../health_format.dart';
 
 class MealPackageFormScreen extends ConsumerStatefulWidget {
-  const MealPackageFormScreen({super.key, this.mealPackage});
+  const MealPackageFormScreen({
+    super.key,
+    this.mealPackage,
+    this.suggestedName,
+    this.suggestedMealType,
+    this.suggestedItems = const [],
+    this.patternKey,
+  });
 
   final MealPackage? mealPackage;
+  final String? suggestedName;
+  final String? suggestedMealType;
+  final List<
+      ({
+        String foodItemId,
+        double quantity,
+        double servingAmount,
+        String servingUnit,
+      })> suggestedItems;
+  final String? patternKey;
 
   @override
   ConsumerState<MealPackageFormScreen> createState() =>
@@ -23,17 +40,34 @@ class _MealPackageFormScreenState extends ConsumerState<MealPackageFormScreen> {
   var _favorite = false;
   var _saving = false;
   String? _error;
+  String? _savedPackageId;
   final _items = <MealPackageItem>[];
 
   @override
   void initState() {
     super.initState();
     final mealPackage = widget.mealPackage;
-    if (mealPackage == null) return;
-    _name.text = mealPackage.name;
-    _mealType = mealPackage.mealType ?? 'other';
-    _favorite = mealPackage.isFavorite;
-    _items.addAll(mealPackage.items);
+    if (mealPackage != null) {
+      _name.text = mealPackage.name;
+      _mealType = mealPackage.mealType ?? 'other';
+      _favorite = mealPackage.isFavorite;
+      _items.addAll(mealPackage.items);
+      return;
+    }
+    if (widget.suggestedName != null) _name.text = widget.suggestedName!;
+    if (widget.suggestedMealType != null) _mealType = widget.suggestedMealType!;
+    for (var i = 0; i < widget.suggestedItems.length; i++) {
+      final item = widget.suggestedItems[i];
+      _items.add(
+        MealPackageItem(
+          foodItemId: item.foodItemId,
+          quantity: item.quantity,
+          servingAmount: item.servingAmount,
+          servingUnit: item.servingUnit,
+          sortOrder: i + 1,
+        ),
+      );
+    }
   }
 
   @override
@@ -52,13 +86,27 @@ class _MealPackageFormScreenState extends ConsumerState<MealPackageFormScreen> {
       _error = null;
     });
     try {
-      await ref.read(healthActionsProvider).savePackage(
-            packageId: widget.mealPackage?.id,
+      final saved = await ref.read(healthActionsProvider).savePackage(
+            packageId: widget.mealPackage?.id ?? _savedPackageId,
             name: _name.text.trim(),
             mealType: _mealType,
             isFavorite: _favorite,
             items: _items,
           );
+      _savedPackageId = saved.id;
+      final patternKey = widget.patternKey;
+      if (patternKey != null) {
+        try {
+          await ref.read(healthActionsProvider).linkSavedPackage(
+                patternKey: patternKey,
+                packageId: saved.id,
+              );
+        } catch (_) {
+          if (!mounted) return;
+          setState(() => _error = 'החבילה נשמרה, אבל הקישור לדפוס נכשל');
+          return;
+        }
+      }
       if (!mounted) return;
       Navigator.of(context).pop(true);
     } catch (_) {

@@ -1,0 +1,176 @@
+import { isMealType, suggestMealTypeByTime } from "../_shared/health_meal_type.ts";
+import {
+  bodyHasUserId,
+  callHealthRpc,
+  corsHeaders,
+  jsonResponse,
+  mapPrivateError,
+  readJson,
+  serviceClient,
+  verifyRequestUser,
+} from "../_shared/health_http.ts";
+import {
+  reresolveDraftItems,
+  type ResolverCatalog,
+} from "../_shared/health_resolver.ts";
+
+const localPort = Number(Deno.env.get("HEALTH_FUNCTION_PORT") ?? "");
+
+Deno.serve(localPort ? { port: localPort } : {}, async (req) => {
+  if (req.method === "OPTIONS") {
+    return new Response("ok", { headers: corsHeaders });
+  }
+  if (req.method !== "POST") {
+    return jsonResponse({ error: "method_not_allowed" }, 405);
+  }
+
+  const user = await verifyRequestUser(req);
+  if (!user) return jsonResponse({ error: "unauthorized" }, 401);
+
+  let body: Record<string, unknown>;
+  try {
+    body = await readJson(req);
+  } catch {
+    return jsonResponse({ error: "invalid_json" }, 400);
+  }
+  if (bodyHasUserId(body)) {
+    return jsonResponse({ error: "user_id_not_allowed" }, 400);
+  }
+
+  const action = typeof body.action === "string" ? body.action : "";
+  const admin = serviceClient();
+
+  try {
+    if (action === "read") {
+      const draftId = typeof body.draft_id === "string" ? body.draft_id : "";
+      if (!draftId) return jsonResponse({ error: "draft_id_required" }, 400);
+      const draft = await callHealthRpc(admin, "health_read_draft", {
+        p_user_id: user.id,
+        p_draft_id: draftId,
+      });
+      if (!draft) return jsonResponse({ error: "not_found" }, 404);
+      return jsonResponse({ draft });
+    }
+
+    if (action === "discard") {
+      const draftId = typeof body.draft_id === "string" ? body.draft_id : "";
+      if (!draftId) return jsonResponse({ error: "draft_id_required" }, 400);
+      const existing = await callHealthRpc(admin, "health_read_draft", {
+        p_user_id: user.id,
+        p_draft_id: draftId,
+      });
+      if (!existing) return jsonResponse({ error: "not_found" }, 404);
+      const result = await callHealthRpc(admin, "health_discard_draft", {
+        p_user_id: user.id,
+        p_draft_id: draftId,
+      });
+      return jsonResponse(result);
+    }
+
+    if (action === "dismiss_package_suggestion") {
+      const patternKey = typeof body.pattern_key === "string" ? body.pattern_key : "";
+      if (!patternKey) return jsonResponse({ error: "pattern_key_required" }, 400);
+      const result = await callHealthRpc(admin, "health_mark_pattern_suggestion", {
+        p_user_id: user.id,
+        p_pattern_key: patternKey,
+      });
+      return jsonResponse(result);
+    }
+
+    if (action === "link_saved_package") {
+      const patternKey = typeof body.pattern_key === "string" ? body.pattern_key : "";
+      const packageId = typeof body.package_id === "string" ? body.package_id : "";
+      if (!patternKey || !packageId) {
+        return jsonResponse({ error: "pattern_and_package_required" }, 400);
+      }
+      const result = await callHealthRpc<Record<string, unknown>>(admin, "health_link_saved_package", {
+        p_user_id: user.id,
+        p_pattern_key: patternKey,
+        p_package_id: packageId,
+      });
+      if (result.ok === false) {
+        return jsonResponse({ error: result.error }, 409);
+      }
+      return jsonResponse(result);
+    }
+
+    if (action !== "update") {
+      return jsonResponse({ error: "invalid_action" }, 400);
+    }
+
+    const draftId = typeof body.draft_id === "string" ? body.draft_id : "";
+    if (!draftId) return jsonResponse({ error: "draft_id_required" }, 400);
+
+    const existing = await callHealthRpc<Record<string, unknown> | null>(admin, "health_read_draft", {
+      p_user_id: user.id,
+      p_draft_id: draftId,
+    });
+    if (!existing) return jsonResponse({ error: "not_found" }, 404);
+    if (existing.status !== "open") {
+      return jsonResponse({ error: "draft_not_open" }, 409);
+    }
+
+    const requestedMealType = typeof body.meal_type === "string" ? body.meal_type : null;
+    if (requestedMealType != null && !isMealType(requestedMealType)) {
+      return jsonResponse({ error: "invalid_meal_type" }, 400);
+    }
+    const eatenAt = typeof body.eaten_at === "string" && body.eaten_at
+      ? new Date(body.eaten_at)
+      : null;
+    if (eatenAt != null && Number.isNaN(eatenAt.getTime())) {
+      return jsonResponse({ error: "invalid_eaten_at" }, 400);
+    }
+    const keepChosenType = existing.meal_type_source === "user" ||
+      existing.meal_type_source === "package";
+    const mealType = requestedMealType ??
+      (!keepChosenType && eatenAt != null ? suggestMealTypeByTime(eatenAt) : null);
+    const mealTypeSource = requestedMealType != null
+      ? "user"
+      : (mealType != null ? "time_suggestion" : null);
+
+    const catalog = await callHealthRpc<ResolverCatalog>(admin, "health_load_catalog", {
+      p_user_id: user.id,
+    });
+    const rawItems = Array.isArray(body.items) ? body.items : [];
+    const resolvedItems = reresolveDraftItems(
+      rawItems.map((item) => {
+        const row = item as Record<string, unknown>;
+        return {
+          text: typeof row.text === "string" ? row.text : null,
+          name: typeof row.name === "string" ? row.name : null,
+          food_item_id: typeof row.food_item_id === "string" ? row.food_item_id : null,
+          quantity: typeof row.quantity === "number" ? row.quantity : null,
+          serving_amount: typeof row.serving_amount === "number" ? row.serving_amount : null,
+          serving_unit: typeof row.serving_unit === "string" ? row.serving_unit : null,
+        };
+      }),
+      catalog,
+    );
+
+    if (resolvedItems.some((item) => item.reason === "food_unavailable" && item.food_item_id == null)) {
+      const requestedForeign = rawItems.some((item) => {
+        const row = item as Record<string, unknown>;
+        return typeof row.food_item_id === "string" &&
+          !catalog.foods.some((food) => food.id === row.food_item_id);
+      });
+      if (requestedForeign) return jsonResponse({ error: "not_found" }, 404);
+    }
+
+    const draft = await callHealthRpc(admin, "health_update_draft", {
+      p_user_id: user.id,
+      p_draft_id: draftId,
+      p_name: typeof body.name === "string" ? body.name : null,
+      p_meal_type: mealType,
+      p_meal_type_source: mealTypeSource,
+      p_eaten_at: eatenAt?.toISOString() ?? null,
+      p_matched_package_id: existing.matched_package_id ?? null,
+      p_confidence: existing.confidence ?? null,
+      p_items: resolvedItems,
+    });
+    return jsonResponse({ draft });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "draft_failed";
+    const mapped = mapPrivateError(message);
+    return jsonResponse({ error: mapped.error }, mapped.status);
+  }
+});
