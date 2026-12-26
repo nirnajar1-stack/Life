@@ -303,6 +303,32 @@ class HealthRepository {
     );
   }
 
+  Future<Map<String, dynamic>> telegramStatus() async {
+    _requireSession();
+    final row = await _client.rpc('health_telegram_status');
+    return Map<String, dynamic>.from(row as Map);
+  }
+
+  Future<Map<String, dynamic>> createTelegramLinkCode() async {
+    _requireSession();
+    final row = await _client.rpc('health_create_telegram_link_code');
+    return Map<String, dynamic>.from(row as Map);
+  }
+
+  Future<Map<String, dynamic>> setTelegramEnabled(bool enabled) async {
+    _requireSession();
+    final row = await _client.rpc(
+      'health_set_telegram_enabled',
+      params: {'p_enabled': enabled},
+    );
+    return Map<String, dynamic>.from(row as Map);
+  }
+
+  Future<void> unlinkTelegram() async {
+    _requireSession();
+    await _client.rpc('health_unlink_telegram');
+  }
+
   Future<void> discardDraft(String draftId) async {
     _requireSession();
     await _invoke('health-draft', {

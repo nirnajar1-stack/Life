@@ -56,6 +56,19 @@ void main() {
       )!.settings.name,
       HealthRoutes.library,
     );
+
+    tester.state<NavigatorState>(find.byType(Navigator)).pop();
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.bySemanticsIdentifier('health-open-telegram'));
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(AppBar, 'Telegram'), findsOneWidget);
+    expect(
+      ModalRoute.of(
+        tester.element(find.widgetWithText(AppBar, 'Telegram')),
+      )!.settings.name,
+      HealthRoutes.telegram,
+    );
   });
 }
 
@@ -91,6 +104,9 @@ Widget _app() {
       healthOpenDraftsProvider.overrideWith((ref) async => const []),
       healthFoodsProvider.overrideWith((ref) async => const []),
       healthPackagesProvider.overrideWith((ref) async => const []),
+      healthTelegramStatusProvider.overrideWith(
+        (ref) async => {'linked': false, 'enabled': false},
+      ),
     ],
     child: MaterialApp(
       locale: const Locale('he', 'IL'),

@@ -36,6 +36,15 @@ class HealthTodayScreen extends ConsumerWidget {
               ),
             ),
             Semantics(
+              identifier: 'health-open-telegram',
+              button: true,
+              child: TextButton(
+                onPressed: () =>
+                    Navigator.of(context).pushNamed(HealthRoutes.telegram),
+                child: const Text('Telegram'),
+              ),
+            ),
+            Semantics(
               identifier: 'health-open-targets',
               button: true,
               child: TextButton(

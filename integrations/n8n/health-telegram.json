@@ -1,0 +1,152 @@
+{
+  "name": "Life Health Telegram",
+  "nodes": [
+    {
+      "id": "health-telegram-trigger",
+      "name": "Life Health Telegram Trigger",
+      "type": "n8n-nodes-base.telegramTrigger",
+      "typeVersion": 1.2,
+      "position": [0, 0],
+      "webhookId": "life-health-telegram",
+      "parameters": {
+        "updates": ["message", "callback_query"],
+        "additionalFields": {}
+      },
+      "credentials": {
+        "telegramApi": {
+          "id": "",
+          "name": "Life Health Telegram"
+        }
+      }
+    },
+    {
+      "id": "health-telegram-forward",
+      "name": "Forward to Life Health",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [280, 0],
+      "parameters": {
+        "method": "POST",
+        "url": "={{$env.LIFE_HEALTH_TELEGRAM_URL}}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-life-health-secret",
+              "value": "={{$env.HEALTH_TELEGRAM_WEBHOOK_SECRET}}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ { \"bot_id\": $env.HEALTH_TELEGRAM_BOT_ID, \"update\": $json } }}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "id": "health-telegram-has-reply",
+      "name": "Has Reply",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [560, 0],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "reply-text",
+              "leftValue": "={{$json.reply.text}}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "health-telegram-answer",
+      "name": "Answer Callback",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [840, -120],
+      "parameters": {
+        "resource": "callback",
+        "operation": "answerQuery",
+        "queryId": "={{$json.reply.callback_query_id}}",
+        "additionalFields": {}
+      },
+      "credentials": {
+        "telegramApi": {
+          "id": "",
+          "name": "Life Health Telegram"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "health-telegram-send",
+      "name": "Send Reply",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [1120, 0],
+      "parameters": {
+        "chatId": "={{$json.reply.chat_id}}",
+        "text": "={{$json.reply.text}}",
+        "replyMarkup": "={{$json.reply.reply_markup ? 'inlineKeyboard' : 'none'}}",
+        "inlineKeyboard": "={{$json.reply.reply_markup}}",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "credentials": {
+        "telegramApi": {
+          "id": "",
+          "name": "Life Health Telegram"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Life Health Telegram Trigger": {
+      "main": [[{ "node": "Forward to Life Health", "type": "main", "index": 0 }]]
+    },
+    "Forward to Life Health": {
+      "main": [[{ "node": "Has Reply", "type": "main", "index": 0 }]]
+    },
+    "Has Reply": {
+      "main": [
+        [{ "node": "Answer Callback", "type": "main", "index": 0 }],
+        []
+      ]
+    },
+    "Answer Callback": {
+      "main": [[{ "node": "Send Reply", "type": "main", "index": 0 }]]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Jerusalem",
+    "saveDataErrorExecution": "none",
+    "saveDataSuccessExecution": "none",
+    "saveManualExecutions": false,
+    "saveExecutionProgress": false
+  },
+  "active": false
+}
