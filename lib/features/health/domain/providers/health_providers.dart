@@ -63,6 +63,13 @@ final healthActiveTargetProvider = Provider<NutritionTarget?>((ref) {
   return ref.watch(healthTodayProvider).valueOrNull?.target;
 });
 
+final healthTelegramStatusProvider =
+    FutureProvider<Map<String, dynamic>?>((ref) async {
+  final session = ref.watch(currentAuthSessionProvider);
+  if (session == null) return null;
+  return ref.watch(healthRepositoryProvider).telegramStatus();
+});
+
 final healthActionsProvider = Provider<HealthActions>((ref) {
   return HealthActions(ref);
 });
@@ -188,6 +195,22 @@ class HealthActions {
   Future<void> archivePackage(String id) async {
     await _repo.archivePackage(id);
     await reloadHealth();
+  }
+
+  Future<Map<String, dynamic>> createTelegramLinkCode() async {
+    final created = await _repo.createTelegramLinkCode();
+    _ref.invalidate(healthTelegramStatusProvider);
+    return created;
+  }
+
+  Future<void> setTelegramEnabled(bool enabled) async {
+    await _repo.setTelegramEnabled(enabled);
+    _ref.invalidate(healthTelegramStatusProvider);
+  }
+
+  Future<void> unlinkTelegram() async {
+    await _repo.unlinkTelegram();
+    _ref.invalidate(healthTelegramStatusProvider);
   }
 
   Future<void> saveTarget({
