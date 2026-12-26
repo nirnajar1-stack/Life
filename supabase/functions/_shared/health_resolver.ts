@@ -90,6 +90,8 @@ const UNIT_WORDS: Record<string, string> = {
   [normalizeHealthText("ג")]: "gram",
   [normalizeHealthText("מל")]: "ml",
   [normalizeHealthText("מ״ל")]: "ml",
+  [normalizeHealthText("פרוסה")]: "slice",
+  [normalizeHealthText("פרוסות")]: "slice",
 };
 
 function activeFoods(catalog: ResolverCatalog): CatalogFood[] {
@@ -119,6 +121,7 @@ export function parseQuantity(text: string): QuantityParse {
 
   const readNumber = (token: string): number | null => {
     if (token === "אחד" || token === "אחת") return 1;
+    if (token === "שני" || token === "שתי" || token === "שתיימ") return 2;
     if (token === "חצי") return 0.5;
     if (/^\d+(?:\.\d+)?$/.test(token)) return Number(token);
     return null;
@@ -350,7 +353,7 @@ function resolvePhrase(
   allowConjunctionSplit: boolean,
 ): { items: ResolvedItem[]; packageMealType: string | null; matchedPackageId: string | null } {
   const parsed = parseQuantity(phrase);
-  const identityText = parsed.rest || normalizeHealthText(phrase);
+  const identityText = stripServingPhrase(parsed.rest || normalizeHealthText(phrase));
   const match = matchIdentity(identityText, catalog);
 
   const strongFood = match.kind === "food" && match.stage !== "contains" && match.stage !== "history";
@@ -425,6 +428,13 @@ function resolvePhrase(
     packageMealType: null,
     matchedPackageId: null,
   };
+}
+
+function stripServingPhrase(identityText: string): string {
+  const tokens = identityText.split(" ").filter(Boolean);
+  if (tokens[0] !== normalizeHealthText("מנה")) return identityText;
+  const rest = tokens[1] === normalizeHealthText("של") ? tokens.slice(2) : tokens.slice(1);
+  return rest.length > 0 ? rest.join(" ") : identityText;
 }
 
 function splitConjunction(identityText: string): string[] {

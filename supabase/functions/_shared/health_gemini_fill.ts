@@ -5,7 +5,9 @@ import {
   type GeminiCallResult,
   type GeminiConfig,
   type GeminiItem,
+  type GeminiKnownItem,
 } from "./health_gemini.ts";
+import { normalizeHealthText } from "./health_normalize.ts";
 import {
   resolveHealthText,
   unresolvedFragments,
@@ -76,6 +78,65 @@ function geminiDraftItem(item: GeminiItem, sourceQuantity: number | null, source
   };
 }
 
+function knownMealItems(items: ResolvedItem[]): GeminiKnownItem[] {
+  return items
+    .filter((item) => item.food_item_id != null)
+    .map((item) => ({
+      name: item.name,
+      quantity: item.quantity,
+      serving_amount: item.serving_amount,
+      serving_unit: item.serving_unit,
+    }));
+}
+
+function mentionsKnownFood(text: string, known: GeminiKnownItem[]): boolean {
+  const normalized = ` ${normalizeHealthText(text)} `;
+  return known.some((item) => {
+    const name = normalizeHealthText(item.name);
+    if (!name || !normalized.includes(` ${name} `)) return false;
+    const excluded = normalized.includes(` בלי ${name} `) ||
+      normalized.includes(` ללא ${name} `) ||
+      normalized.includes(` ובלי ${name} `) ||
+      normalized.includes(` וללא ${name} `);
+    return !excluded;
+  });
+}
+
+function knownNameExcluded(text: string, known: GeminiKnownItem[]): boolean {
+  const normalized = ` ${normalizeHealthText(text)} `;
+  return known.some((item) => {
+    const name = normalizeHealthText(item.name);
+    return Boolean(name) && (
+      normalized.includes(` בלי ${name} `) ||
+      normalized.includes(` ללא ${name} `) ||
+      normalized.includes(` ובלי ${name} `) ||
+      normalized.includes(` וללא ${name} `)
+    );
+  });
+}
+
+function duplicatesKnownFood(name: string, known: GeminiKnownItem[]): boolean {
+  const normalized = normalizeHealthText(name);
+  return known.some((item) => normalizeHealthText(item.name) === normalized);
+}
+
+function sourceQuantityForEstimate(
+  sourceQuantity: number,
+  sourceUnit: string,
+  estimated: GeminiItem,
+): number | null {
+  if (sourceQuantity === 1 && sourceUnit === "unit") return null;
+  // Gemini already put this amount in the serving, so applying it again would scale twice.
+  if (
+    estimated.quantity === 1 &&
+    estimated.serving_amount === sourceQuantity &&
+    (estimated.serving_unit === sourceUnit || sourceUnit === "unit")
+  ) {
+    return null;
+  }
+  return sourceQuantity;
+}
+
 function fragmentText(item: ResolvedItem): string {
   const unit = item.serving_unit && item.serving_unit !== "unit" ? ` ${item.serving_unit}` : "";
   const quantity = item.quantity && item.quantity !== 1 ? `${item.quantity} ` : "";
@@ -124,13 +185,19 @@ export async function fillUnresolvedItems(
 
   const calls: GeminiCallResult[] = [];
   const replacements = new Map<number, DraftItemPayload[]>();
+  const known = knownMealItems(items);
   let failure: string | null = null;
 
   for (let index = 0; index < items.length; index++) {
     const item = items[index];
     if (item.food_item_id != null || item.reason !== "unresolved_item") continue;
 
-    const result = await estimateMealWithGemini(fragmentText(item), config, options.fetchImpl ?? fetch);
+    const result = await estimateMealWithGemini(
+      fragmentText(item),
+      config,
+      options.fetchImpl ?? fetch,
+      known,
+    );
     logGeminiCall(result);
     calls.push(result);
     if (!result.ok) {
@@ -142,9 +209,13 @@ export async function fillUnresolvedItems(
     // A split phrase such as "half avocado and two slices" must keep each Gemini quantity.
     const applySourceAmount = result.items.length === 1;
     for (const estimated of result.items) {
+      if (duplicatesKnownFood(estimated.name, known)) continue;
+      const sourceQuantity = applySourceAmount
+        ? sourceQuantityForEstimate(item.quantity, item.serving_unit, estimated)
+        : null;
       const catalogHit = catalogItemFromName(
         estimated.name,
-        applySourceAmount ? item.quantity : estimated.quantity,
+        sourceQuantity ?? estimated.quantity,
         item.serving_unit === "unit" ? null : item.serving_unit,
         catalog,
       );
@@ -153,18 +224,37 @@ export async function fillUnresolvedItems(
         continue;
       }
       const ambiguous = resolveHealthText(estimated.name, catalog);
-      if (ambiguous.items[0]?.reason === "ambiguous_match") {
+      // A Gemini name may mention sides that are already separate items. That is not a catalog ambiguity.
+      if (ambiguous.items[0]?.reason === "ambiguous_match" && !mentionsKnownFood(estimated.name, known) && !knownNameExcluded(estimated.name, known)) {
         next.push({
           ...ambiguous.items[0],
-          quantity: applySourceAmount ? item.quantity : estimated.quantity,
+          quantity: sourceQuantity ?? estimated.quantity,
         });
         continue;
       }
-      next.push(geminiDraftItem(
+      const separated = !mentionsKnownFood(
+        `${estimated.name} ${estimated.assumptions.join(" ")}`,
+        known,
+      );
+      const draftItem = geminiDraftItem(
         estimated,
-        applySourceAmount && (item.quantity !== 1 || item.serving_unit !== "unit") ? item.quantity : null,
+        sourceQuantity,
         applySourceAmount && item.serving_unit !== "unit" ? item.serving_unit : null,
-      ));
+      );
+      if (!separated) {
+        draftItem.needs_review = true;
+        draftItem.reason = "needs_review";
+        const assumptions = Array.isArray(draftItem.assumptions) ? draftItem.assumptions as string[] : [];
+        draftItem.assumptions = [...assumptions, "לא ניתן להפריד את המנה מהפריטים שכבר זוהו"].slice(0, 6);
+      }
+      next.push(draftItem);
+    }
+    if (next.length === 0) {
+      next.push({
+        ...item,
+        needs_review: true,
+        reason: "needs_review",
+      });
     }
     replacements.set(index, next);
   }

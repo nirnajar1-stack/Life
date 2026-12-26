@@ -84,6 +84,21 @@ function asNumber(value: unknown): number | null {
   return null;
 }
 
+// quantity multiplies serving_amount. If both already repeat the same eaten count,
+// keep the count once so preview does not square it. A different pair stays flagged.
+export function normalizeGeminiPortion(quantity: number, servingAmount: number): {
+  quantity: number;
+  needsReview: boolean;
+} {
+  if (quantity > 1 && servingAmount > 1 && quantity === servingAmount) {
+    return { quantity: 1, needsReview: false };
+  }
+  if (quantity > 1 && servingAmount > 1) {
+    return { quantity, needsReview: true };
+  }
+  return { quantity, needsReview: false };
+}
+
 function asNullableNonNegative(value: unknown): number | null | undefined {
   if (value == null) return null;
   const parsed = asNumber(value);
@@ -143,14 +158,15 @@ function validateGeminiItem(raw: unknown): GeminiItem {
     ? item.assumptions.filter((entry): entry is string => typeof entry === "string").map((entry) => entry.trim()).filter(Boolean).slice(0, 6)
     : [];
   const missing = [calories, protein, carbs, fat, fiber].some((value) => value == null);
-  const needsReview = item.needs_review === true || missing;
+  const portion = normalizeGeminiPortion(quantity, servingAmount);
+  const needsReview = item.needs_review === true || missing || portion.needsReview;
   const source = item.nutrition_source;
   if (source != null && source !== "ai_estimate") throw new Error("invalid_nutrition_source");
 
   return {
     name,
     brand,
-    quantity,
+    quantity: portion.quantity,
     serving_amount: servingAmount,
     serving_unit: servingUnit,
     estimated_weight_g: weight ?? null,
@@ -272,10 +288,29 @@ const RESPONSE_SCHEMA = {
   required: ["items"],
 };
 
+export type GeminiKnownItem = {
+  name: string;
+  quantity: number;
+  serving_amount: number;
+  serving_unit: string;
+};
+
+export function geminiUserPrompt(text: string, knownItems: GeminiKnownItem[] = []): string {
+  const known = knownItems
+    .filter((item) => item.name.trim())
+    .map((item) => `- ${item.name}: ${item.quantity} × ${item.serving_amount} ${item.serving_unit}`)
+    .join("\n");
+  const knownBlock = known
+    ? `\nפריטים שכבר זוהו ונספרים בנפרד. אל תכלול אותם ואל תעריך אותם שוב:\n${known}`
+    : "";
+  return `הערך רק את המזון שבקטע הזה.\nקטע: ${text}${knownBlock}`;
+}
+
 export async function estimateMealWithGemini(
   text: string,
   config: GeminiConfig,
   fetchImpl: typeof fetch = fetch,
+  knownItems: GeminiKnownItem[] = [],
 ): Promise<GeminiCallResult> {
   const started = Date.now();
   const model = config.model;
@@ -319,10 +354,10 @@ export async function estimateMealWithGemini(
         body: JSON.stringify({
           systemInstruction: {
             parts: [{
-              text: "Parse one meal fragment into foods. base_* values describe serving_amount of serving_unit. Use null and needs_review when a value cannot be estimated. nutrition_source must be ai_estimate. Do not claim a value was verified.",
+              text: "החזר שמות מזונות, הנחות והודעות הבהרה בעברית בלבד. base_* מתארים רק את מנת הבסיס serving_amount של serving_unit, לא את הכמות שנאכלה. quantity הוא מספר מנות הבסיס שנאכלו. אם הכמות כבר נמצאת ב-serving_amount, quantity חייב להיות 1. אל תכפיל ערכים שכבר חושבו לכמות הכוללת. אל תכלול פריטים שכבר זוהו. אם אי אפשר להפריד את המנה מהפריטים האלה, החזר needs_review והסבר בעברית. אם אי אפשר להעריך ערך, החזר null ו-needs_review. nutrition_source חייב להיות ai_estimate. אל תטען שערך אומת.",
             }],
           },
-          contents: [{ role: "user", parts: [{ text: clipped }] }],
+          contents: [{ role: "user", parts: [{ text: geminiUserPrompt(clipped, knownItems) }] }],
           generationConfig: {
             responseMimeType: "application/json",
             responseSchema: RESPONSE_SCHEMA,
