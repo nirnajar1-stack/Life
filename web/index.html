@@ -54,6 +54,12 @@
       margin: 0;
       color: #64748B;
     }
+    /* Flutter web positions semantics from the left. The RTL page otherwise
+       anchors those nodes on the right, so a click lands on the wrong button. */
+    flt-semantics-host,
+    flt-semantics-host flt-semantics {
+      direction: ltr;
+    }
   </style>
 </head>
 <body>
