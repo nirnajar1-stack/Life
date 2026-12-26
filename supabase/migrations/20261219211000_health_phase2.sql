@@ -23,9 +23,8 @@ alter table public.meal_drafts
 alter table public.meal_drafts
   add constraint meal_drafts_commit_state_check
   check (
-    (status = 'confirmed' and committed_meal_log_id is not null)
-    or
-    (status <> 'confirmed' and committed_meal_log_id is null)
+    committed_meal_log_id is null
+    or status = 'confirmed'
   );
 
 alter table public.meal_drafts

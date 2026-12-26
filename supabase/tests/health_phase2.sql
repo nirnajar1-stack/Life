@@ -65,6 +65,9 @@ begin
   );
   v_draft_id := (v_draft->>'id')::uuid;
 
+  insert into public.meal_drafts (user_id, name, meal_type, source, raw_text, status)
+  values (v_user_a, 'טיוטה ישנה', 'breakfast', 'manual', 'בננה', 'confirmed');
+
   set local role service_role;
   v_draft := public.health_create_draft(
     v_user_a, 'סדר', 'lunch', 'time_suggestion', '2026-12-19T11:00:00Z', 'מעדן חלבון ובננה', null, 1,
