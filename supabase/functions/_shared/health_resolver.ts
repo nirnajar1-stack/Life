@@ -119,6 +119,7 @@ export function parseQuantity(text: string): QuantityParse {
 
   const readNumber = (token: string): number | null => {
     if (token === "אחד" || token === "אחת") return 1;
+    if (token === "חצי") return 0.5;
     if (/^\d+(?:\.\d+)?$/.test(token)) return Number(token);
     return null;
   };
@@ -363,6 +364,25 @@ function resolvePhrase(
         part.items.length > 0 && part.items.every((item) => item.food_item_id && !item.reason)
       );
       if (allResolved) {
+        if (parsed.quantity != null && resolvedParts[0].items.length === 1) {
+          const first = resolvedParts[0].items[0];
+          const food = foodById(catalog, first.food_item_id);
+          resolvedParts[0] = {
+            ...resolvedParts[0],
+            items: [
+              food
+                ? foodItem(
+                  food,
+                  parsed.quantity,
+                  parsed.unit,
+                  first.match_stage ?? "food",
+                  first.confidence ?? 1,
+                  catalog,
+                )
+                : { ...first, quantity: parsed.quantity },
+            ],
+          };
+        }
         return {
           items: resolvedParts.flatMap((part) => part.items),
           packageMealType: resolvedParts.find((part) => part.packageMealType)?.packageMealType ?? null,
@@ -393,7 +413,10 @@ function splitConjunction(identityText: string): string[] {
   const parts: string[] = [];
   let current: string[] = [];
   for (const token of tokens) {
-    if (current.length > 0 && token.startsWith("ו") && token.length > 1) {
+    if (current.length > 0 && (token === "ו" || token === "עמ")) {
+      parts.push(current.join(" "));
+      current = [];
+    } else if (current.length > 0 && token.startsWith("ו") && token.length > 1) {
       parts.push(current.join(" "));
       current = [token.slice(1)];
     } else {

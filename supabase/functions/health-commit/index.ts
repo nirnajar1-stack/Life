@@ -1,6 +1,6 @@
 import {
   bodyHasUserId,
-  callPrivate,
+  callHealthRpc,
   corsHeaders,
   jsonResponse,
   readJson,
@@ -36,7 +36,7 @@ Deno.serve(localPort ? { port: localPort } : {}, async (req) => {
 
   try {
     const admin = serviceClient();
-    const result = await callPrivate<Record<string, unknown>>(admin, "health_commit_draft", {
+    const result = await callHealthRpc<Record<string, unknown>>(admin, "health_commit_draft", {
       p_user_id: user.id,
       p_draft_id: draftId,
     });

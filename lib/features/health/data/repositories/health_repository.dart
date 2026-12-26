@@ -267,15 +267,17 @@ class HealthRepository {
   Future<MealDraft> updateDraft({
     required String draftId,
     required String name,
-    required String mealType,
+    String? mealType,
     required List<MealDraftItem> items,
+    DateTime? eatenAt,
   }) async {
     _requireSession();
     final payload = await _invoke('health-draft', {
       'action': 'update',
       'draft_id': draftId,
       'name': name,
-      'meal_type': mealType,
+      if (mealType != null) 'meal_type': mealType,
+      if (eatenAt != null) 'eaten_at': eatenAt.toUtc().toIso8601String(),
       'items': items.map((item) => item.toUpdateJson()).toList(),
     });
     return MealDraft.fromJson(

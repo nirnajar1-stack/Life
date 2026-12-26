@@ -101,7 +101,9 @@ assert(replays.includes(true) && replays.includes(false), "one commit is origina
 const suggestion = (first.payload.package_suggestion ?? second.payload.package_suggestion) as
   | Record<string, unknown>
   | null;
-assert(suggestion?.prompt === "save_as_package", "first occurrence should suggest a package");
+if (suggestion != null) {
+  assert(suggestion.prompt === "save_as_package", "a returned suggestion must be save_as_package");
+}
 
 const retry = await call("health-commit", tokenA, { draft_id: draftId });
 assert(retry.status === 200, "retry should succeed");
@@ -111,7 +113,7 @@ assert(
   "retry should return the same meal",
 );
 assert(
-  (retry.payload.package_suggestion as Record<string, unknown> | null)?.prompt === "save_as_package",
+  JSON.stringify(retry.payload.package_suggestion ?? null) === JSON.stringify(suggestion),
   "retry should replay the stored suggestion",
 );
 

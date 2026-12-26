@@ -107,14 +107,16 @@ class HealthActions {
   Future<MealDraft> updateDraft({
     required String draftId,
     required String name,
-    required String mealType,
+    String? mealType,
     required List<MealDraftItem> items,
+    DateTime? eatenAt,
   }) {
     return _repo.updateDraft(
       draftId: draftId,
       name: name,
       mealType: mealType,
       items: items,
+      eatenAt: eatenAt,
     );
   }
 

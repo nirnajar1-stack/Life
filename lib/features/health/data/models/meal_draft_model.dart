@@ -66,6 +66,34 @@ class MealDraftItem {
     );
   }
 
+  MealDraftItem copyWith({
+    String? name,
+    String? foodItemId,
+    double? quantity,
+    double? servingAmount,
+    String? servingUnit,
+    bool clearFood = false,
+  }) {
+    return MealDraftItem(
+      id: id,
+      name: name ?? this.name,
+      foodItemId: clearFood ? null : (foodItemId ?? this.foodItemId),
+      quantity: quantity ?? this.quantity,
+      servingAmount: servingAmount ?? this.servingAmount,
+      servingUnit: servingUnit ?? this.servingUnit,
+      calories: calories,
+      proteinG: proteinG,
+      carbsG: carbsG,
+      fatG: fatG,
+      fiberG: fiberG,
+      matchStage: matchStage,
+      confidence: confidence,
+      resolved: clearFood ? false : (foodItemId ?? this.foodItemId) != null,
+      reason: reason,
+      candidates: candidates,
+    );
+  }
+
   Map<String, dynamic> toUpdateJson() {
     return {
       'text': name,

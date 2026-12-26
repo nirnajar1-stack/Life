@@ -32,6 +32,15 @@ String healthServingUnitLabel(String unit) {
   };
 }
 
+String healthBlockReasonLabel(String reason) {
+  return switch (reason) {
+    'ambiguous_match' => 'יש התאמה לא ודאית',
+    'missing_unit_conversion' => 'חסרה המרת יחידה',
+    'food_unavailable' => 'המזון אינו זמין',
+    _ => 'יש פריט שלא זוהה',
+  };
+}
+
 String healthMealTypeSourceLabel(String? source) {
   return switch (source) {
     'user' => 'בחירה',

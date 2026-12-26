@@ -47,7 +47,7 @@ begin
 
   begin
     set local role authenticated;
-    perform private.health_load_catalog(v_user_a);
+    perform public.health_load_catalog(v_user_a);
     raise exception 'authenticated execute should fail';
   exception
     when insufficient_privilege then
@@ -56,7 +56,7 @@ begin
   reset role;
 
   set local role service_role;
-  v_draft := private.health_create_draft(
+  v_draft := public.health_create_draft(
     v_user_a, 'בננה', 'breakfast', 'time_suggestion', '2026-12-19T06:00:00Z', 'בננה', null, 1,
     jsonb_build_array(jsonb_build_object(
       'name', 'בננה', 'food_item_id', v_food_a, 'quantity', 1, 'serving_amount', 1,
@@ -65,16 +65,16 @@ begin
   );
   v_draft_id := (v_draft->>'id')::uuid;
 
-  if private.health_read_draft(v_user_b, v_draft_id) is not null then
+  if public.health_read_draft(v_user_b, v_draft_id) is not null then
     raise exception 'cross-user draft read leaked';
   end if;
-  v_cross := private.health_commit_draft(v_user_b, v_draft_id);
+  v_cross := public.health_commit_draft(v_user_b, v_draft_id);
   if v_cross->>'error' <> 'draft_not_found' then
     raise exception 'cross-user commit should be draft_not_found';
   end if;
 
   begin
-    perform private.health_create_draft(
+    perform public.health_create_draft(
       v_user_a, 'זר', 'breakfast', 'user', now(), 'זר', null, 1,
       jsonb_build_array(jsonb_build_object(
         'name', 'זר', 'food_item_id', v_food_b, 'quantity', 1, 'serving_amount', 1,
@@ -89,7 +89,7 @@ begin
       end if;
   end;
 
-  v_first := private.health_commit_draft(v_user_a, v_draft_id);
+  v_first := public.health_commit_draft(v_user_a, v_draft_id);
   if (v_first->>'ok')::boolean is not true or (v_first->>'idempotent_replay')::boolean is not false then
     raise exception 'first commit failed: %', v_first;
   end if;
@@ -97,7 +97,7 @@ begin
     raise exception 'occurrence 1 should suggest package';
   end if;
 
-  v_retry := private.health_commit_draft(v_user_a, v_draft_id);
+  v_retry := public.health_commit_draft(v_user_a, v_draft_id);
   if (v_retry->>'idempotent_replay')::boolean is not true then
     raise exception 'retry should be idempotent';
   end if;
@@ -121,7 +121,7 @@ begin
 
   -- draft_changed: mutate stored preview, commit must refuse.
   set local role service_role;
-  v_draft := private.health_create_draft(
+  v_draft := public.health_create_draft(
     v_user_a, 'בננה', 'breakfast', 'user', now(), 'בננה', null, 1,
     jsonb_build_array(jsonb_build_object(
       'name', 'בננה', 'food_item_id', v_food_a, 'quantity', 1, 'serving_amount', 1,
@@ -133,7 +133,7 @@ begin
   update public.meal_draft_items set calories = calories + 10
   where meal_draft_id = v_draft_id and user_id = v_user_a;
   set local role service_role;
-  v_changed := private.health_commit_draft(v_user_a, v_draft_id);
+  v_changed := public.health_commit_draft(v_user_a, v_draft_id);
   if v_changed->>'error' <> 'draft_changed' then
     raise exception 'expected draft_changed, got %', v_changed;
   end if;
@@ -146,14 +146,14 @@ begin
   -- occurrences 2 and 3: no suggestion. occurrence 4: suggest again.
   for v_count in 2..4 loop
     set local role service_role;
-    v_draft := private.health_create_draft(
+    v_draft := public.health_create_draft(
       v_user_a, 'בננה', 'breakfast', 'user', now(), 'בננה', null, 1,
       jsonb_build_array(jsonb_build_object(
         'name', 'בננה', 'food_item_id', v_food_a, 'quantity', 1, 'serving_amount', 1,
         'serving_unit', 'unit', 'match_stage', 'alias', 'candidates', '[]'::jsonb
       ))
     );
-    v_first := private.health_commit_draft(v_user_a, (v_draft->>'id')::uuid);
+    v_first := public.health_commit_draft(v_user_a, (v_draft->>'id')::uuid);
     reset role;
     if v_count < 4 and v_first->'package_suggestion' <> 'null'::jsonb and v_first->'package_suggestion' is not null then
       raise exception 'occurrence % should not suggest', v_count;
@@ -164,14 +164,14 @@ begin
   end loop;
 
   set local role service_role;
-  v_draft := private.health_create_draft(
+  v_draft := public.health_create_draft(
     v_user_a, 'בננה', 'breakfast', 'user', now(), 'בננה', null, 1,
     jsonb_build_array(jsonb_build_object(
       'name', 'בננה', 'food_item_id', v_food_a, 'quantity', 1, 'serving_amount', 1,
       'serving_unit', 'unit', 'match_stage', 'alias', 'candidates', '[]'::jsonb
     ))
   );
-  v_first := private.health_commit_draft(v_user_a, (v_draft->>'id')::uuid);
+  v_first := public.health_commit_draft(v_user_a, (v_draft->>'id')::uuid);
   reset role;
   if v_first->'package_suggestion' is not null and v_first->'package_suggestion' <> 'null'::jsonb then
     raise exception 'occurrence 5 should not suggest: %', v_first->'package_suggestion';
@@ -188,35 +188,35 @@ begin
   select pattern_key into v_pattern
   from public.meal_pattern_stats where user_id = v_user_a limit 1;
   set local role service_role;
-  v_link := private.health_link_saved_package(v_user_a, v_pattern, v_pkg);
+  v_link := public.health_link_saved_package(v_user_a, v_pattern, v_pkg);
   if (v_link->>'ok')::boolean is not true then
     raise exception 'first link failed';
   end if;
-  v_link := private.health_link_saved_package(v_user_a, v_pattern, v_pkg);
+  v_link := public.health_link_saved_package(v_user_a, v_pattern, v_pkg);
   if (v_link->>'ok')::boolean is not true then
     raise exception 'repeat link should succeed';
   end if;
-  v_link := private.health_link_saved_package(v_user_a, v_pattern, v_pkg_other);
+  v_link := public.health_link_saved_package(v_user_a, v_pattern, v_pkg_other);
   if v_link->>'error' <> 'package_link_conflict' then
     raise exception 'different package should conflict';
   end if;
 
   -- After a saved package is linked, later commits of the same pattern do not suggest.
   set local role service_role;
-  v_draft := private.health_create_draft(
+  v_draft := public.health_create_draft(
     v_user_a, 'בננה', 'breakfast', 'user', now(), 'בננה', null, 1,
     jsonb_build_array(jsonb_build_object(
       'name', 'בננה', 'food_item_id', v_food_a, 'quantity', 1, 'serving_amount', 1,
       'serving_unit', 'unit', 'match_stage', 'alias', 'candidates', '[]'::jsonb
     ))
   );
-  v_first := private.health_commit_draft(v_user_a, (v_draft->>'id')::uuid);
+  v_first := public.health_commit_draft(v_user_a, (v_draft->>'id')::uuid);
   if v_first->'package_suggestion' is not null and v_first->'package_suggestion' <> 'null'::jsonb then
     raise exception 'saved package should stop suggestions: %', v_first->'package_suggestion';
   end if;
 
   -- Occurrence 5 without a saved package would also stay silent; linking already covers the stop.
-  v_draft := private.health_create_draft(
+  v_draft := public.health_create_draft(
     v_user_a, 'בננה זמנית', 'snack', 'user', now(), 'בננה', null, 1,
     jsonb_build_array(jsonb_build_object(
       'name', 'בננה', 'food_item_id', v_food_a, 'quantity', 1, 'serving_amount', 2,
@@ -224,11 +224,31 @@ begin
     ))
   );
   v_draft_id := (v_draft->>'id')::uuid;
-  perform private.health_discard_draft(v_user_a, v_draft_id);
-  v_changed := private.health_commit_draft(v_user_a, v_draft_id);
+  perform public.health_discard_draft(v_user_a, v_draft_id);
+  v_changed := public.health_commit_draft(v_user_a, v_draft_id);
   if v_changed->>'error' <> 'draft_not_open' then
     raise exception 'discarded draft should not commit: %', v_changed;
   end if;
+  reset role;
+
+  begin
+    set local role authenticated;
+    perform public.health_commit_draft(v_user_a, v_draft_id);
+    raise exception 'authenticated public commit should fail';
+  exception
+    when insufficient_privilege then
+      null;
+  end;
+  reset role;
+
+  begin
+    set local role service_role;
+    perform private.health_commit_draft(v_user_a, v_draft_id);
+    raise exception 'service_role private commit should fail';
+  exception
+    when insufficient_privilege then
+      null;
+  end;
   reset role;
 
   raise notice 'health_phase2 sql checks passed';

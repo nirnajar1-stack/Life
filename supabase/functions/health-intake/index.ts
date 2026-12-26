@@ -1,7 +1,7 @@
 import { resolveMealType, isMealType } from "../_shared/health_meal_type.ts";
 import {
   bodyHasUserId,
-  callPrivate,
+  callHealthRpc,
   corsHeaders,
   jsonResponse,
   readJson,
@@ -50,7 +50,7 @@ Deno.serve(localPort ? { port: localPort } : {}, async (req) => {
 
   try {
     const admin = serviceClient();
-    const catalog = await callPrivate<ResolverCatalog>(admin, "health_load_catalog", {
+    const catalog = await callHealthRpc<ResolverCatalog>(admin, "health_load_catalog", {
       p_user_id: user.id,
     });
     const resolved = resolveHealthText(rawText, catalog);
@@ -59,7 +59,7 @@ Deno.serve(localPort ? { port: localPort } : {}, async (req) => {
       packageMealType: resolved.packageMealType,
       eatenAt,
     });
-    const draft = await callPrivate(admin, "health_create_draft", {
+    const draft = await callHealthRpc(admin, "health_create_draft", {
       p_user_id: user.id,
       p_name: resolved.name,
       p_meal_type: meal.mealType,

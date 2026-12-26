@@ -5,7 +5,16 @@ import '../../domain/providers/health_providers.dart';
 import '../screens/meal_draft_review_screen.dart';
 
 class HealthFreeTextBar extends ConsumerStatefulWidget {
-  const HealthFreeTextBar({super.key});
+  const HealthFreeTextBar({
+    super.key,
+    this.fieldKey = const Key('health-free-text'),
+    this.submitKey = const Key('health-free-text-submit'),
+    this.submitIdentifier = 'health-free-text-submit',
+  });
+
+  final Key fieldKey;
+  final Key submitKey;
+  final String submitIdentifier;
 
   @override
   ConsumerState<HealthFreeTextBar> createState() => _HealthFreeTextBarState();
@@ -51,7 +60,7 @@ class _HealthFreeTextBarState extends ConsumerState<HealthFreeTextBar> {
       children: [
         Expanded(
           child: TextField(
-            key: const Key('health-free-text'),
+            key: widget.fieldKey,
             controller: _controller,
             textInputAction: TextInputAction.done,
             onSubmitted: (_) => _submit(),
@@ -63,10 +72,10 @@ class _HealthFreeTextBarState extends ConsumerState<HealthFreeTextBar> {
         ),
         const SizedBox(width: 8),
         Semantics(
-          identifier: 'health-free-text-submit',
+          identifier: widget.submitIdentifier,
           button: true,
           child: FilledButton(
-            key: const Key('health-free-text-submit'),
+            key: widget.submitKey,
             onPressed: _busy ? null : _submit,
             child: Text(_busy ? '...' : 'פענח'),
           ),

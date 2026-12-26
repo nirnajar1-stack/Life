@@ -55,12 +55,12 @@ export async function readJson(req: Request): Promise<Record<string, unknown>> {
   return body as Record<string, unknown>;
 }
 
-export async function callPrivate<T>(
+export async function callHealthRpc<T>(
   client: SupabaseClient,
   fn: string,
   args: Record<string, unknown>,
 ): Promise<T> {
-  const { data, error } = await client.schema("private").rpc(fn, args);
+  const { data, error } = await client.rpc(fn, args);
   if (error) {
     throw new Error(error.message);
   }

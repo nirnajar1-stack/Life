@@ -107,6 +107,53 @@ Deno.test("meal type precedence and Jerusalem windows", () => {
   );
 });
 
+Deno.test("approved Hebrew intake examples resolve without guessing", () => {
+  const exampleCatalog: ResolverCatalog = {
+    ...catalog,
+    foods: [
+      ...catalog.foods,
+      { id: "pudding", name: "מעדן חלבון", serving_amount: 1, serving_unit: "unit", archived: false },
+      { id: "coffee", name: "קפה", serving_amount: 1, serving_unit: "unit", archived: false },
+    ],
+    conversions: [
+      ...catalog.conversions,
+      { food_item_id: "rice", from_unit: "gram", to_unit: "gram", factor: 1 },
+    ],
+  };
+
+  const pudding = resolveHealthText("מעדן חלבון ובננה", exampleCatalog);
+  assertEquals(pudding.items.map((item) => item.food_item_id), ["pudding", "banana"]);
+
+  const half = resolveHealthText("חצי בננה וקפה עם חלב", exampleCatalog);
+  assertEquals(half.items.map((item) => item.food_item_id), ["banana", "coffee", "milk"]);
+  assertEquals(half.items[0].quantity, 0.5);
+
+  const grams = resolveHealthText("150 גרם אורז ו־200 גרם חזה עוף", exampleCatalog);
+  assertEquals(grams.items.map((item) => item.food_item_id), ["rice", "chicken"]);
+  assertEquals(grams.items.map((item) => item.quantity), [150, 200]);
+  assertEquals(grams.items.every((item) => item.serving_unit === "gram"), true);
+  assertEquals(grams.items.every((item) => item.serving_amount === 1), true);
+
+  const unknown = resolveHealthText("משהו שלא קיים", exampleCatalog);
+  assertEquals(unknown.items[0].food_item_id, null);
+  assertEquals(unknown.items[0].reason, "unresolved_item");
+});
+
+Deno.test("ambiguous contains match returns candidates", () => {
+  const ambiguousCatalog: ResolverCatalog = {
+    ...catalog,
+    foods: [
+      ...catalog.foods,
+      { id: "yogurt-plain", name: "יוגורט טבעי", serving_amount: 1, serving_unit: "unit", archived: false },
+      { id: "yogurt-bio", name: "יוגורט ביו", serving_amount: 1, serving_unit: "unit", archived: false },
+    ],
+  };
+  const draft = resolveHealthText("יוגורט", ambiguousCatalog);
+  assertEquals(draft.items[0].food_item_id, null);
+  assertEquals(draft.items[0].reason, "ambiguous_match");
+  assertEquals(draft.items[0].candidates.length, 2);
+});
+
 Deno.test("meal type boundaries are half-open", () => {
   // Winter offset is UTC+2.
   assertEquals(suggestMealTypeByTime(new Date("2026-12-19T03:00:00Z")), "breakfast"); // 05:00

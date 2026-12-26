@@ -1,7 +1,7 @@
 import { isMealType } from "../_shared/health_meal_type.ts";
 import {
   bodyHasUserId,
-  callPrivate,
+  callHealthRpc,
   corsHeaders,
   jsonResponse,
   mapPrivateError,
@@ -44,7 +44,7 @@ Deno.serve(localPort ? { port: localPort } : {}, async (req) => {
     if (action === "read") {
       const draftId = typeof body.draft_id === "string" ? body.draft_id : "";
       if (!draftId) return jsonResponse({ error: "draft_id_required" }, 400);
-      const draft = await callPrivate(admin, "health_read_draft", {
+      const draft = await callHealthRpc(admin, "health_read_draft", {
         p_user_id: user.id,
         p_draft_id: draftId,
       });
@@ -55,12 +55,12 @@ Deno.serve(localPort ? { port: localPort } : {}, async (req) => {
     if (action === "discard") {
       const draftId = typeof body.draft_id === "string" ? body.draft_id : "";
       if (!draftId) return jsonResponse({ error: "draft_id_required" }, 400);
-      const existing = await callPrivate(admin, "health_read_draft", {
+      const existing = await callHealthRpc(admin, "health_read_draft", {
         p_user_id: user.id,
         p_draft_id: draftId,
       });
       if (!existing) return jsonResponse({ error: "not_found" }, 404);
-      const result = await callPrivate(admin, "health_discard_draft", {
+      const result = await callHealthRpc(admin, "health_discard_draft", {
         p_user_id: user.id,
         p_draft_id: draftId,
       });
@@ -70,7 +70,7 @@ Deno.serve(localPort ? { port: localPort } : {}, async (req) => {
     if (action === "dismiss_package_suggestion") {
       const patternKey = typeof body.pattern_key === "string" ? body.pattern_key : "";
       if (!patternKey) return jsonResponse({ error: "pattern_key_required" }, 400);
-      const result = await callPrivate(admin, "health_mark_pattern_suggestion", {
+      const result = await callHealthRpc(admin, "health_mark_pattern_suggestion", {
         p_user_id: user.id,
         p_pattern_key: patternKey,
       });
@@ -83,7 +83,7 @@ Deno.serve(localPort ? { port: localPort } : {}, async (req) => {
       if (!patternKey || !packageId) {
         return jsonResponse({ error: "pattern_and_package_required" }, 400);
       }
-      const result = await callPrivate<Record<string, unknown>>(admin, "health_link_saved_package", {
+      const result = await callHealthRpc<Record<string, unknown>>(admin, "health_link_saved_package", {
         p_user_id: user.id,
         p_pattern_key: patternKey,
         p_package_id: packageId,
@@ -101,7 +101,7 @@ Deno.serve(localPort ? { port: localPort } : {}, async (req) => {
     const draftId = typeof body.draft_id === "string" ? body.draft_id : "";
     if (!draftId) return jsonResponse({ error: "draft_id_required" }, 400);
 
-    const existing = await callPrivate<Record<string, unknown> | null>(admin, "health_read_draft", {
+    const existing = await callHealthRpc<Record<string, unknown> | null>(admin, "health_read_draft", {
       p_user_id: user.id,
       p_draft_id: draftId,
     });
@@ -115,7 +115,7 @@ Deno.serve(localPort ? { port: localPort } : {}, async (req) => {
       return jsonResponse({ error: "invalid_meal_type" }, 400);
     }
 
-    const catalog = await callPrivate<ResolverCatalog>(admin, "health_load_catalog", {
+    const catalog = await callHealthRpc<ResolverCatalog>(admin, "health_load_catalog", {
       p_user_id: user.id,
     });
     const rawItems = Array.isArray(body.items) ? body.items : [];
@@ -142,7 +142,7 @@ Deno.serve(localPort ? { port: localPort } : {}, async (req) => {
       if (requestedForeign) return jsonResponse({ error: "not_found" }, 404);
     }
 
-    const draft = await callPrivate(admin, "health_update_draft", {
+    const draft = await callHealthRpc(admin, "health_update_draft", {
       p_user_id: user.id,
       p_draft_id: draftId,
       p_name: typeof body.name === "string" ? body.name : null,
