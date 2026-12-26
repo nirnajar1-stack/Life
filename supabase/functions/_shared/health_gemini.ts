@@ -245,16 +245,16 @@ const RESPONSE_SCHEMA = {
         type: "object",
         properties: {
           name: { type: "string" },
-          brand: { type: ["string", "null"] },
+          brand: { type: "string", nullable: true },
           quantity: { type: "number" },
           serving_amount: { type: "number" },
           serving_unit: { type: "string", enum: [...GEMINI_UNITS] },
-          estimated_weight_g: { type: ["number", "null"] },
-          base_calories: { type: ["number", "null"] },
-          base_protein_g: { type: ["number", "null"] },
-          base_carbs_g: { type: ["number", "null"] },
-          base_fat_g: { type: ["number", "null"] },
-          base_fiber_g: { type: ["number", "null"] },
+          estimated_weight_g: { type: "number", nullable: true },
+          base_calories: { type: "number", nullable: true },
+          base_protein_g: { type: "number", nullable: true },
+          base_carbs_g: { type: "number", nullable: true },
+          base_fat_g: { type: "number", nullable: true },
+          base_fiber_g: { type: "number", nullable: true },
           estimated: { type: "boolean" },
           confidence: { type: "number" },
           assumptions: { type: "array", items: { type: "string" } },
@@ -338,7 +338,15 @@ export async function estimateMealWithGemini(
       return { ok: false, items: [], model, latencyMs, promptTokens: null, outputTokens: null, error: "gemini_quota" };
     }
     if (!response.ok) {
-      return { ok: false, items: [], model, latencyMs, promptTokens: null, outputTokens: null, error: "gemini_http" };
+      return {
+        ok: false,
+        items: [],
+        model,
+        latencyMs,
+        promptTokens: null,
+        outputTokens: null,
+        error: `gemini_http_${response.status}`,
+      };
     }
     const textOut = payload?.candidates?.[0]?.content?.parts?.[0]?.text;
     const parsed = typeof textOut === "string" ? JSON.parse(textOut) : null;

@@ -88,6 +88,7 @@ export async function fillUnresolvedItems(
   options: {
     config?: GeminiConfig;
     reserve?: () => Promise<boolean>;
+    fetchImpl?: typeof fetch;
   } = {},
 ): Promise<{ items: DraftItemPayload[]; gemini: GeminiFillStatus; calls: GeminiCallResult[] }> {
   const config = options.config ?? readGeminiConfig();
@@ -129,7 +130,7 @@ export async function fillUnresolvedItems(
     const item = items[index];
     if (item.food_item_id != null || item.reason !== "unresolved_item") continue;
 
-    const result = await estimateMealWithGemini(fragmentText(item), config);
+    const result = await estimateMealWithGemini(fragmentText(item), config, options.fetchImpl ?? fetch);
     logGeminiCall(result);
     calls.push(result);
     if (!result.ok) {
@@ -138,10 +139,12 @@ export async function fillUnresolvedItems(
     }
 
     const next: DraftItemPayload[] = [];
+    // A split phrase such as "half avocado and two slices" must keep each Gemini quantity.
+    const applySourceAmount = result.items.length === 1;
     for (const estimated of result.items) {
       const catalogHit = catalogItemFromName(
         estimated.name,
-        item.quantity,
+        applySourceAmount ? item.quantity : estimated.quantity,
         item.serving_unit === "unit" ? null : item.serving_unit,
         catalog,
       );
@@ -153,14 +156,14 @@ export async function fillUnresolvedItems(
       if (ambiguous.items[0]?.reason === "ambiguous_match") {
         next.push({
           ...ambiguous.items[0],
-          quantity: item.quantity,
+          quantity: applySourceAmount ? item.quantity : estimated.quantity,
         });
         continue;
       }
       next.push(geminiDraftItem(
         estimated,
-        item.quantity !== 1 || item.serving_unit !== "unit" ? item.quantity : null,
-        item.serving_unit !== "unit" ? item.serving_unit : null,
+        applySourceAmount && (item.quantity !== 1 || item.serving_unit !== "unit") ? item.quantity : null,
+        applySourceAmount && item.serving_unit !== "unit" ? item.serving_unit : null,
       ));
     }
     replacements.set(index, next);

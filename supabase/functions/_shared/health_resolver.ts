@@ -155,6 +155,11 @@ export function parseQuantity(text: string): QuantityParse {
   return { quantity: null, unit: null, rest: normalized };
 }
 
+function tokenPhraseIncludes(haystack: string, needle: string): boolean {
+  if (!haystack || !needle) return false;
+  return ` ${haystack} `.includes(` ${needle} `);
+}
+
 function uniqueById<T extends { id: string }>(rows: T[]): T[] {
   const seen = new Set<string>();
   const unique: T[] = [];
@@ -228,7 +233,7 @@ function matchIdentity(phrase: string, catalog: ResolverCatalog): IdentityMatch 
 
   const containsFoods = activeFoods(catalog).filter((food) => {
     const name = normalizeHealthText(food.name);
-    return name.includes(normalized) || normalized.includes(name);
+    return tokenPhraseIncludes(name, normalized) || tokenPhraseIncludes(normalized, name);
   });
   if (containsFoods.length > 1) {
     return {
@@ -238,7 +243,13 @@ function matchIdentity(phrase: string, catalog: ResolverCatalog): IdentityMatch 
     };
   }
   if (containsFoods.length === 1) {
-    return { kind: "food", food: containsFoods[0], stage: "contains", confidence: 0.7 };
+    const food = containsFoods[0];
+    const name = normalizeHealthText(food.name);
+    // Extra words mean a different dish, so Gemini can estimate it.
+    if (tokenPhraseIncludes(normalized, name) && normalized !== name) {
+      return { kind: "none" };
+    }
+    return { kind: "food", food, stage: "contains", confidence: 0.7 };
   }
 
   const historyFoods = uniqueById(

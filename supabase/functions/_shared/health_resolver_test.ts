@@ -145,6 +145,15 @@ Deno.test("approved Hebrew intake examples resolve without guessing", () => {
   const unknown = resolveHealthText("משהו שלא קיים", exampleCatalog);
   assertEquals(unknown.items[0].food_item_id, null);
   assertEquals(unknown.items[0].reason, "unresolved_item");
+
+  const longerDish = resolveHealthText("קפה הפוך בינוני", exampleCatalog);
+  assertEquals(longerDish.items[0].food_item_id, null);
+  assertEquals(longerDish.items[0].reason, "unresolved_item");
+
+  const proteinSnack = resolveHealthText("מעדן חלבון ובננה", catalog);
+  assertEquals(proteinSnack.items[0].food_item_id, null);
+  assertEquals(proteinSnack.items[0].reason, "unresolved_item");
+  assertEquals(proteinSnack.items[1].food_item_id, "banana");
 });
 
 Deno.test("ambiguous contains match returns candidates", () => {
