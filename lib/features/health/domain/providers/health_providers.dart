@@ -160,6 +160,11 @@ class HealthActions {
     await reloadHealth();
   }
 
+  Future<void> verifyFood(String id) async {
+    await _repo.verifyFood(id);
+    await reloadHealth();
+  }
+
   Future<MealPackage> savePackage({
     String? packageId,
     required String name,

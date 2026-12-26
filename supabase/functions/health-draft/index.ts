@@ -146,6 +146,9 @@ Deno.serve(localPort ? { port: localPort } : {}, async (req) => {
       const foodId = typeof row.food_item_id === "string" ? row.food_item_id : null;
       const keepEstimate = source === "ai_estimate" || source === "manual" ||
         (foodId == null && previous?.base_calories != null);
+      const valuesVerified = typeof row.values_verified === "boolean"
+        ? row.values_verified
+        : previous?.values_verified === true;
 
       if (keepEstimate && foodId == null) {
         prepared.push({
@@ -153,7 +156,8 @@ Deno.serve(localPort ? { port: localPort } : {}, async (req) => {
           ...row,
           food_item_id: null,
           nutrition_source: row.manual_edit === true ? "manual" : (source ?? "ai_estimate"),
-          estimated: true,
+          values_verified: valuesVerified,
+          estimated: !valuesVerified,
           manual_edit: row.manual_edit === true,
         });
         continue;
@@ -164,7 +168,8 @@ Deno.serve(localPort ? { port: localPort } : {}, async (req) => {
           ...(previous ?? {}),
           ...row,
           nutrition_source: "manual",
-          estimated: true,
+          values_verified: valuesVerified,
+          estimated: !valuesVerified,
           manual_edit: true,
         });
         continue;
@@ -178,7 +183,10 @@ Deno.serve(localPort ? { port: localPort } : {}, async (req) => {
         serving_amount: typeof row.serving_amount === "number" ? row.serving_amount : null,
         serving_unit: typeof row.serving_unit === "string" ? row.serving_unit : null,
       }], catalog);
-      prepared.push(...resolved.map((item) => ({ ...item })));
+      prepared.push(...resolved.map((item) => ({
+        ...item,
+        values_verified: valuesVerified,
+      })));
     }
 
     if (prepared.some((item) => item.reason === "food_unavailable" && item.food_item_id == null)) {

@@ -69,6 +69,9 @@ class _MealPackageFormScreenState extends ConsumerState<MealPackageFormScreen> {
           baseCarbsG: item.baseCarbsG,
           baseFatG: item.baseFatG,
           baseFiberG: item.baseFiberG,
+          assumptions: item.assumptions,
+          estimatedWeightG: item.estimatedWeightG,
+          valuesVerified: item.valuesVerified,
         ),
       );
     }

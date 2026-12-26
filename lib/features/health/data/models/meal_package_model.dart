@@ -16,6 +16,9 @@ class MealPackageItem {
     this.baseCarbsG,
     this.baseFatG,
     this.baseFiberG,
+    this.assumptions = const [],
+    this.estimatedWeightG,
+    this.valuesVerified = false,
   });
 
   final String? foodItemId;
@@ -32,6 +35,9 @@ class MealPackageItem {
   final double? baseCarbsG;
   final double? baseFatG;
   final double? baseFiberG;
+  final List<String> assumptions;
+  final double? estimatedWeightG;
+  final bool valuesVerified;
 
   bool get needsFoodCreation => foodItemId == null || foodItemId!.isEmpty;
 
@@ -62,6 +68,9 @@ class MealPackageItem {
       'base_carbs_g': baseCarbsG,
       'base_fat_g': baseFatG,
       'base_fiber_g': baseFiberG,
+      'assumptions': assumptions,
+      'estimated_weight_g': estimatedWeightG,
+      'values_verified': valuesVerified,
     };
   }
 }
@@ -81,6 +90,9 @@ class MealPackageSuggestionItem {
     this.baseCarbsG,
     this.baseFatG,
     this.baseFiberG,
+    this.assumptions = const [],
+    this.estimatedWeightG,
+    this.valuesVerified = false,
   });
 
   final String? foodItemId;
@@ -96,6 +108,9 @@ class MealPackageSuggestionItem {
   final double? baseCarbsG;
   final double? baseFatG;
   final double? baseFiberG;
+  final List<String> assumptions;
+  final double? estimatedWeightG;
+  final bool valuesVerified;
 }
 
 class MealPackage {

@@ -173,7 +173,7 @@ export function mockGeminiItems(text: string): GeminiItem[] {
   if (normalized.includes("חביתה") || normalized.includes("ביצ")) {
     return validateGeminiItems({
       items: [{
-        name: "חביתה",
+        name: text.trim().slice(0, 80) || "חביתה",
         brand: null,
         quantity: 1,
         serving_amount: 2,
@@ -195,7 +195,7 @@ export function mockGeminiItems(text: string): GeminiItem[] {
   if (normalized.includes("לא ידוע")) {
     return validateGeminiItems({
       items: [{
-        name: "מזון לא ידוע",
+        name: text.trim().slice(0, 80) || "מזון לא ידוע",
         brand: null,
         quantity: 1,
         serving_amount: 1,

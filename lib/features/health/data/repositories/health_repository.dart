@@ -116,7 +116,7 @@ class HealthRepository {
     if (food.id.isEmpty) {
       final row = await _client
           .from('food_items')
-          .insert(food.toWriteJson())
+          .insert({...food.toWriteJson(), 'source': 'manual'})
           .select()
           .single();
       return FoodItem.fromJson(Map<String, dynamic>.from(row));
@@ -133,6 +133,11 @@ class HealthRepository {
   Future<void> archiveFood(String id) async {
     _requireSession();
     await _client.from('food_items').update({'archived': true}).eq('id', id);
+  }
+
+  Future<void> verifyFood(String id) async {
+    _requireSession();
+    await _client.rpc('health_verify_food', params: {'p_food_id': id});
   }
 
   Future<MealPackage> savePackage({

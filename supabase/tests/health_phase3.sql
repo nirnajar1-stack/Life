@@ -13,6 +13,24 @@ declare
   v_count integer;
   v_reserve jsonb;
 begin
+  insert into auth.users (id, email)
+  values (v_user, 'phase3-a@example.test')
+  on conflict (id) do nothing;
+
+  delete from public.meal_draft_items where user_id = v_user;
+  delete from public.meal_drafts where user_id = v_user;
+  delete from public.meal_log_items where user_id = v_user;
+  update public.meal_pattern_stats set last_meal_log_id = null, saved_package_id = null where user_id = v_user;
+  delete from public.meal_logs where user_id = v_user;
+  delete from public.meal_package_items where user_id = v_user;
+  delete from public.food_aliases where user_id = v_user;
+  delete from public.meal_packages where user_id = v_user;
+  delete from public.meal_pattern_stats where user_id = v_user;
+  delete from public.food_item_conversions where user_id = v_user;
+  delete from public.food_items where user_id = v_user;
+  delete from public.health_ai_usage where user_id = v_user;
+  delete from public.health_ai_calls where user_id = v_user;
+
   -- One egg from a base of two eggs.
   if private.health_scale_factor(1, 1, 'unit', 2, 'unit', null) <> 0.5 then
     raise exception 'one of two eggs should scale by 0.5';
@@ -112,6 +130,7 @@ begin
       'nutrition_source', 'ai_estimate',
       'estimated', true,
       'assumptions', jsonb_build_array('מנת בסיס של שתי ביצים'),
+      'estimated_weight_g', 120,
       'base_serving_amount', 2,
       'base_serving_unit', 'unit',
       'base_calories', 180,
@@ -137,6 +156,15 @@ begin
   if (select source from public.food_items where id = v_food) <> 'ai_estimate' then
     raise exception 'saved ai food lost source';
   end if;
+  if (select assumptions from public.food_items where id = v_food) <> array['מנת בסיס של שתי ביצים'] then
+    raise exception 'saved ai food lost assumptions';
+  end if;
+  if (select estimated_weight_g from public.food_items where id = v_food) <> 120 then
+    raise exception 'saved ai food lost estimated weight';
+  end if;
+  if (select is_verified from public.food_items where id = v_food) then
+    raise exception 'saved ai food must stay unverified';
+  end if;
 
   v_draft := public.health_create_draft(
     v_user, 'חביתה', 'breakfast', 'user', now(), 'חביתה', null, 1,
@@ -147,6 +175,25 @@ begin
   );
   if ((v_draft->'items'->0)->>'estimated')::boolean is not true then
     raise exception 'reused ai food must stay estimated';
+  end if;
+  if (v_draft->'items'->0->'assumptions') <> jsonb_build_array('מנת בסיס של שתי ביצים') then
+    raise exception 'reused ai food lost assumptions: %', v_draft->'items'->0->'assumptions';
+  end if;
+  if ((v_draft->'items'->0)->>'estimated_weight_g')::numeric <> 120 then
+    raise exception 'reused ai food lost estimated weight';
+  end if;
+  perform public.health_discard_draft(v_user, (v_draft->>'id')::uuid);
+
+  update public.food_items set is_verified = true where id = v_food and user_id = v_user;
+  v_draft := public.health_create_draft(
+    v_user, 'חביתה', 'breakfast', 'user', now(), 'חביתה', null, 1,
+    jsonb_build_array(jsonb_build_object(
+      'name', 'חביתה', 'food_item_id', v_food, 'quantity', 1, 'serving_amount', 2,
+      'serving_unit', 'unit', 'match_stage', 'food_exact', 'candidates', '[]'::jsonb
+    ))
+  );
+  if ((v_draft->'items'->0)->>'estimated')::boolean is not false then
+    raise exception 'verified ai food must drop the estimate mark';
   end if;
   v_commit := public.health_commit_draft(v_user, (v_draft->>'id')::uuid);
   select pattern_key into v_pattern_after from public.meal_logs where id = (v_commit->'meal_log'->>'id')::uuid;

@@ -33,6 +33,7 @@ class MealDraftItem {
     this.baseFiberG,
     this.saveToLibrary = false,
     this.manualEdit = false,
+    this.valuesVerified = false,
   });
 
   final String id;
@@ -66,6 +67,7 @@ class MealDraftItem {
   final double? baseFiberG;
   final bool saveToLibrary;
   final bool manualEdit;
+  final bool valuesVerified;
 
   bool get nutrientsComplete =>
       calories != null &&
@@ -117,6 +119,7 @@ class MealDraftItem {
       baseFatG: healthNullableDouble(json['base_fat_g']),
       baseFiberG: healthNullableDouble(json['base_fiber_g']),
       saveToLibrary: json['save_to_library'] as bool? ?? false,
+      valuesVerified: json['values_verified'] as bool? ?? false,
     );
   }
 
@@ -133,6 +136,8 @@ class MealDraftItem {
     double? fiberG,
     bool? saveToLibrary,
     bool? manualEdit,
+    bool? valuesVerified,
+    bool replaceNutrients = false,
     bool clearFood = false,
   }) {
     return MealDraftItem(
@@ -143,18 +148,22 @@ class MealDraftItem {
       quantity: quantity ?? this.quantity,
       servingAmount: servingAmount ?? this.servingAmount,
       servingUnit: servingUnit ?? this.servingUnit,
-      calories: calories ?? this.calories,
-      proteinG: proteinG ?? this.proteinG,
-      carbsG: carbsG ?? this.carbsG,
-      fatG: fatG ?? this.fatG,
-      fiberG: fiberG ?? this.fiberG,
+      calories: replaceNutrients ? calories : (calories ?? this.calories),
+      proteinG: replaceNutrients ? proteinG : (proteinG ?? this.proteinG),
+      carbsG: replaceNutrients ? carbsG : (carbsG ?? this.carbsG),
+      fatG: replaceNutrients ? fatG : (fatG ?? this.fatG),
+      fiberG: replaceNutrients ? fiberG : (fiberG ?? this.fiberG),
       matchStage: matchStage,
       confidence: confidence,
       resolved: clearFood ? false : (resolved || foodItemId != null),
       reason: reason,
       candidates: candidates,
       nutritionSource: manualEdit == true ? 'manual' : nutritionSource,
-      estimated: manualEdit == true ? true : estimated,
+      estimated: valuesVerified == true
+          ? false
+          : (valuesVerified == false && this.valuesVerified
+              ? true
+              : (manualEdit == true ? true : estimated)),
       assumptions: assumptions,
       estimatedWeightG: estimatedWeightG,
       needsReview: needsReview,
@@ -167,6 +176,7 @@ class MealDraftItem {
       baseFiberG: baseFiberG,
       saveToLibrary: saveToLibrary ?? this.saveToLibrary,
       manualEdit: manualEdit ?? this.manualEdit,
+      valuesVerified: valuesVerified ?? this.valuesVerified,
     );
   }
 
@@ -194,6 +204,7 @@ class MealDraftItem {
       'base_fiber_g': baseFiberG,
       'save_to_library': saveToLibrary,
       'manual_edit': manualEdit,
+      'values_verified': valuesVerified,
       if (manualEdit) ...{
         'calories': calories,
         'protein_g': proteinG,

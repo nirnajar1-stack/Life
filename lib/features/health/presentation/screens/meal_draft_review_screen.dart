@@ -39,6 +39,9 @@ class _MealDraftReviewScreenState extends ConsumerState<MealDraftReviewScreen> {
   final _quantityControllers = <TextEditingController>[];
   final _calorieControllers = <TextEditingController>[];
   final _proteinControllers = <TextEditingController>[];
+  final _carbControllers = <TextEditingController>[];
+  final _fatControllers = <TextEditingController>[];
+  final _fiberControllers = <TextEditingController>[];
   var _busy = false;
   String? _error;
   String? _geminiNotice;
@@ -63,12 +66,26 @@ class _MealDraftReviewScreenState extends ConsumerState<MealDraftReviewScreen> {
       ..._quantityControllers,
       ..._calorieControllers,
       ..._proteinControllers,
+      ..._carbControllers,
+      ..._fatControllers,
+      ..._fiberControllers,
     ]) {
       controller.dispose();
     }
     _quantityControllers.clear();
     _calorieControllers.clear();
     _proteinControllers.clear();
+    _carbControllers.clear();
+    _fatControllers.clear();
+    _fiberControllers.clear();
+  }
+
+  String _nutrientText(double? value) => value == null ? '' : healthGrams(value);
+
+  double? _parsedNutrient(String text, double? fallback) {
+    final trimmed = text.trim();
+    if (trimmed.isEmpty) return null;
+    return double.tryParse(trimmed) ?? fallback;
   }
 
   void _applyDraft(MealDraft draft) {
@@ -84,15 +101,23 @@ class _MealDraftReviewScreenState extends ConsumerState<MealDraftReviewScreen> {
     ]);
     _calorieControllers.addAll([
       for (final item in _items)
-        TextEditingController(
-          text: item.calories == null ? '' : healthGrams(item.calories!),
-        ),
+        TextEditingController(text: _nutrientText(item.calories)),
     ]);
     _proteinControllers.addAll([
       for (final item in _items)
-        TextEditingController(
-          text: item.proteinG == null ? '' : healthGrams(item.proteinG!),
-        ),
+        TextEditingController(text: _nutrientText(item.proteinG)),
+    ]);
+    _carbControllers.addAll([
+      for (final item in _items)
+        TextEditingController(text: _nutrientText(item.carbsG)),
+    ]);
+    _fatControllers.addAll([
+      for (final item in _items)
+        TextEditingController(text: _nutrientText(item.fatG)),
+    ]);
+    _fiberControllers.addAll([
+      for (final item in _items)
+        TextEditingController(text: _nutrientText(item.fiberG)),
     ]);
   }
 
@@ -107,16 +132,26 @@ class _MealDraftReviewScreenState extends ConsumerState<MealDraftReviewScreen> {
     final item = _items[index];
     final quantity =
         double.tryParse(_quantityControllers[index].text.trim()) ?? item.quantity;
-    final caloriesText = _calorieControllers[index].text.trim();
-    final proteinText = _proteinControllers[index].text.trim();
-    final calories = caloriesText.isEmpty ? null : double.tryParse(caloriesText);
-    final protein = proteinText.isEmpty ? null : double.tryParse(proteinText);
-    final nutrientsChanged = calories != item.calories || protein != item.proteinG;
+    final calories = _parsedNutrient(_calorieControllers[index].text, item.calories);
+    final protein = _parsedNutrient(_proteinControllers[index].text, item.proteinG);
+    final carbs = _parsedNutrient(_carbControllers[index].text, item.carbsG);
+    final fat = _parsedNutrient(_fatControllers[index].text, item.fatG);
+    final fiber = _parsedNutrient(_fiberControllers[index].text, item.fiberG);
+    final nutrientsChanged = calories != item.calories ||
+        protein != item.proteinG ||
+        carbs != item.carbsG ||
+        fat != item.fatG ||
+        fiber != item.fiberG;
     return item.copyWith(
       quantity: quantity,
       calories: nutrientsChanged ? calories : item.calories,
       proteinG: nutrientsChanged ? protein : item.proteinG,
+      carbsG: nutrientsChanged ? carbs : item.carbsG,
+      fatG: nutrientsChanged ? fat : item.fatG,
+      fiberG: nutrientsChanged ? fiber : item.fiberG,
+      replaceNutrients: nutrientsChanged,
       manualEdit: nutrientsChanged || item.manualEdit,
+      valuesVerified: item.valuesVerified,
     );
   }
 
@@ -261,6 +296,9 @@ class _MealDraftReviewScreenState extends ConsumerState<MealDraftReviewScreen> {
                 baseCarbsG: item.baseCarbsG,
                 baseFatG: item.baseFatG,
                 baseFiberG: item.baseFiberG,
+                assumptions: item.assumptions,
+                estimatedWeightG: item.estimatedWeightG,
+                valuesVerified: item.valuesVerified,
               ),
           ],
           patternKey: suggestion.patternKey,
@@ -371,11 +409,17 @@ class _MealDraftReviewScreenState extends ConsumerState<MealDraftReviewScreen> {
           resolved: true,
           estimated: food.estimated,
           nutritionSource: food.estimated ? 'ai_estimate' : 'catalog',
+          assumptions: food.assumptions,
+          estimatedWeightG: food.estimatedWeightG,
+          valuesVerified: food.isVerified,
         ),
       );
       _quantityControllers.add(TextEditingController(text: '1'));
       _calorieControllers.add(TextEditingController(text: healthGrams(food.calories)));
       _proteinControllers.add(TextEditingController(text: healthGrams(food.proteinG)));
+      _carbControllers.add(TextEditingController(text: healthGrams(food.carbsG)));
+      _fatControllers.add(TextEditingController(text: healthGrams(food.fatG)));
+      _fiberControllers.add(TextEditingController(text: healthGrams(food.fiberG)));
     });
     await _saveEdits();
   }
@@ -386,6 +430,9 @@ class _MealDraftReviewScreenState extends ConsumerState<MealDraftReviewScreen> {
       _quantityControllers.removeAt(index).dispose();
       _calorieControllers.removeAt(index).dispose();
       _proteinControllers.removeAt(index).dispose();
+      _carbControllers.removeAt(index).dispose();
+      _fatControllers.removeAt(index).dispose();
+      _fiberControllers.removeAt(index).dispose();
     });
     await _saveEdits();
   }
@@ -555,6 +602,20 @@ class _MealDraftReviewScreenState extends ConsumerState<MealDraftReviewScreen> {
                 key: Key('health-draft-estimated'),
                 style: TextStyle(color: AppColors.warning, fontWeight: FontWeight.w700),
               ),
+            if (item.estimated || item.valuesVerified)
+              CheckboxListTile(
+                key: Key('health-draft-verify-$index'),
+                contentPadding: EdgeInsets.zero,
+                title: const Text('אימתתי את הערכים'),
+                value: item.valuesVerified,
+                onChanged: _busy
+                    ? null
+                    : (value) => setState(() {
+                          _items[index] = item.copyWith(
+                            valuesVerified: value ?? false,
+                          );
+                        }),
+              ),
             if (!item.resolved)
               Text(
                 item.reason == 'ambiguous_match' ? 'לא ודאי' : 'לא זוהה',
@@ -587,6 +648,35 @@ class _MealDraftReviewScreenState extends ConsumerState<MealDraftReviewScreen> {
               controller: _proteinControllers[index],
               keyboardType: const TextInputType.numberWithOptions(decimal: true),
               decoration: const InputDecoration(labelText: 'חלבון'),
+            ),
+            const SizedBox(height: 8),
+            ExpansionTile(
+              key: Key('health-draft-extra-$index'),
+              tilePadding: EdgeInsets.zero,
+              initiallyExpanded: item.carbsG == null || item.fatG == null || item.fiberG == null,
+              title: const Text('ערכים נוספים'),
+              children: [
+                TextField(
+                  key: Key('health-draft-carbs-$index'),
+                  controller: _carbControllers[index],
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  decoration: const InputDecoration(labelText: 'פחמימות'),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  key: Key('health-draft-fat-$index'),
+                  controller: _fatControllers[index],
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  decoration: const InputDecoration(labelText: 'שומן'),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  key: Key('health-draft-fiber-$index'),
+                  controller: _fiberControllers[index],
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  decoration: const InputDecoration(labelText: 'סיבים'),
+                ),
+              ],
             ),
             const SizedBox(height: 6),
             Text(
