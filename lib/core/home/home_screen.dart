@@ -17,6 +17,7 @@ import '../../features/notifications/presentation/notification_card.dart';
 import '../../features/tasks/data/models/task_model.dart';
 import '../../features/tasks/domain/models/task_enums.dart';
 import '../../features/tasks/domain/providers/task_providers.dart';
+import '../../features/health/presentation/widgets/health_summary_card.dart';
 import '../../features/tasks/presentation/screens/add_task_screen.dart';
 import '../layout/app_layout.dart';
 import '../shell/app_tab.dart';
@@ -170,6 +171,8 @@ class HomeScreen extends ConsumerWidget {
                 )
               else ...[
                 _HomeGreetingHeader(greeting: _greeting()),
+                const SizedBox(height: AppLayout.sectionGap),
+                const HealthSummaryCard(),
                 const SizedBox(height: AppLayout.sectionGap),
                 _BriefingCard(
                   digest: digest,

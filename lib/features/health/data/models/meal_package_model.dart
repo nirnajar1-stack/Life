@@ -1,0 +1,103 @@
+import 'health_parse.dart';
+
+class MealPackageItem {
+  const MealPackageItem({
+    required this.foodItemId,
+    required this.quantity,
+    required this.servingAmount,
+    required this.servingUnit,
+    required this.sortOrder,
+  });
+
+  final String foodItemId;
+  final double quantity;
+  final double servingAmount;
+  final String servingUnit;
+  final int sortOrder;
+
+  factory MealPackageItem.fromJson(Map<String, dynamic> json) {
+    return MealPackageItem(
+      foodItemId: json['food_item_id'] as String,
+      quantity: healthDouble(json['quantity']),
+      servingAmount: healthDouble(json['serving_amount']),
+      servingUnit: json['serving_unit'] as String,
+      sortOrder: healthInt(json['sort_order']),
+    );
+  }
+
+  Map<String, dynamic> toRpcJson() {
+    return {
+      'food_item_id': foodItemId,
+      'quantity': quantity,
+      'serving_amount': servingAmount,
+      'serving_unit': servingUnit,
+    };
+  }
+}
+
+class MealPackage {
+  const MealPackage({
+    required this.id,
+    required this.name,
+    this.mealType,
+    this.description,
+    required this.isFavorite,
+    required this.usageCount,
+    this.lastUsedAt,
+    required this.totalCalories,
+    required this.totalProteinG,
+    required this.archived,
+    this.items = const [],
+  });
+
+  final String id;
+  final String name;
+  final String? mealType;
+  final String? description;
+  final bool isFavorite;
+  final int usageCount;
+  final DateTime? lastUsedAt;
+  final double totalCalories;
+  final double totalProteinG;
+  final bool archived;
+  final List<MealPackageItem> items;
+
+  factory MealPackage.fromJson(Map<String, dynamic> json) {
+    final rawItems = json['items'];
+    return MealPackage(
+      id: json['id'] as String,
+      name: json['name'] as String,
+      mealType: json['meal_type'] as String?,
+      description: json['description'] as String?,
+      isFavorite: json['is_favorite'] as bool? ?? false,
+      usageCount: healthInt(json['usage_count']),
+      lastUsedAt: healthDateTime(json['last_used_at']),
+      totalCalories: healthDouble(json['total_calories']),
+      totalProteinG: healthDouble(json['total_protein_g']),
+      archived: json['archived'] as bool? ?? false,
+      items: rawItems is List
+          ? rawItems
+              .map((item) => MealPackageItem.fromJson(
+                    Map<String, dynamic>.from(item as Map),
+                  ))
+              .toList()
+          : const [],
+    );
+  }
+
+  MealPackage copyWith({List<MealPackageItem>? items}) {
+    return MealPackage(
+      id: id,
+      name: name,
+      mealType: mealType,
+      description: description,
+      isFavorite: isFavorite,
+      usageCount: usageCount,
+      lastUsedAt: lastUsedAt,
+      totalCalories: totalCalories,
+      totalProteinG: totalProteinG,
+      archived: archived,
+      items: items ?? this.items,
+    );
+  }
+}

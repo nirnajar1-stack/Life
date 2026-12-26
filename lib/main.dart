@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/date_symbol_data_local.dart';
@@ -7,9 +8,11 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'core/shell/app_shell.dart';
 import 'core/supabase/supabase_config.dart';
 import 'core/theme/app_theme.dart';
+import 'features/health/presentation/health_routes.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  SemanticsBinding.instance.ensureSemantics();
 
   await Future.wait([
     initializeDateFormatting('he'),
@@ -45,6 +48,7 @@ class LifeApp extends StatelessWidget {
           child: child ?? const SizedBox.shrink(),
         );
       },
+      onGenerateRoute: HealthRoutes.onGenerateRoute,
       home: const AppShell(),
     );
   }
