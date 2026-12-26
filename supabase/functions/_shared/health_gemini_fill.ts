@@ -89,16 +89,26 @@ function knownMealItems(items: ResolvedItem[]): GeminiKnownItem[] {
     }));
 }
 
+function knownMentionExcluded(normalized: string, name: string): boolean {
+  // "ללא אורז" and "ללא תוספת אורז" both exclude the known side.
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(?:^|\\s)(?:ו)?(?:בלי|ללא|לא כולל)(?:\\s+\\S+){0,2}\\s+${escaped}(?=\\s|$)`).test(normalized);
+}
+
 function mentionsKnownFood(text: string, known: GeminiKnownItem[]): boolean {
   const normalized = ` ${normalizeHealthText(text)} `;
   return known.some((item) => {
     const name = normalizeHealthText(item.name);
     if (!name || !normalized.includes(` ${name} `)) return false;
-    const excluded = normalized.includes(` בלי ${name} `) ||
-      normalized.includes(` ללא ${name} `) ||
-      normalized.includes(` ובלי ${name} `) ||
-      normalized.includes(` וללא ${name} `);
-    return !excluded;
+    let from = 0;
+    while (from < normalized.length) {
+      const at = normalized.indexOf(` ${name} `, from);
+      if (at < 0) return false;
+      const mention = normalized.slice(0, at + name.length + 2);
+      if (!knownMentionExcluded(mention, name)) return true;
+      from = at + 1;
+    }
+    return false;
   });
 }
 
@@ -106,12 +116,7 @@ function knownNameExcluded(text: string, known: GeminiKnownItem[]): boolean {
   const normalized = ` ${normalizeHealthText(text)} `;
   return known.some((item) => {
     const name = normalizeHealthText(item.name);
-    return Boolean(name) && (
-      normalized.includes(` בלי ${name} `) ||
-      normalized.includes(` ללא ${name} `) ||
-      normalized.includes(` ובלי ${name} `) ||
-      normalized.includes(` וללא ${name} `)
-    );
+    return Boolean(name) && knownMentionExcluded(normalized, name);
   });
 }
 

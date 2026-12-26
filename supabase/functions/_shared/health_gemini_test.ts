@@ -329,6 +329,77 @@ Deno.test("excluded side names do not replace the dish estimate", async () => {
   assertEquals(filled.items[2].food_item_id, "salad");
 });
 
+Deno.test("excluding a known side with extra words does not force review", async () => {
+  const plateCatalog: ResolverCatalog = {
+    ...catalog,
+    foods: [
+      ...catalog.foods,
+      { id: "rice", name: "אורז", serving_amount: 100, serving_unit: "gram", archived: false },
+    ],
+  };
+  const draft = resolveHealthText("שווארמה בצלחת עם אורז וסלט", plateCatalog);
+  assertEquals(draft.items.map((item) => item.name), ["שווארמה בצלחת", "אורז", "סלט"]);
+  const filled = await fillUnresolvedItems(draft.items, plateCatalog, {
+    config: readGeminiConfig({
+      get(name: string) {
+        if (name === "GEMINI_API_KEY") return "test-key";
+        return undefined;
+      },
+    }),
+    reserve: async () => true,
+    fetchImpl: (async (_input, init) => {
+      const body = String(init?.body ?? "");
+      const salad = body.includes("סלט") && !body.includes("שווארמה");
+      const item = salad
+        ? {
+          name: "סלט",
+          brand: null,
+          quantity: 1,
+          serving_amount: 150,
+          serving_unit: "gram",
+          estimated_weight_g: 150,
+          base_calories: 30,
+          base_protein_g: 1,
+          base_carbs_g: 6,
+          base_fat_g: 0.2,
+          base_fiber_g: 2,
+          estimated: true,
+          confidence: 0.6,
+          assumptions: ["סלט ירקות"],
+          nutrition_source: "ai_estimate",
+          needs_review: false,
+        }
+        : {
+          name: "שווארמה בצלחת",
+          brand: null,
+          quantity: 1,
+          serving_amount: 1,
+          serving_unit: "unit",
+          estimated_weight_g: 300,
+          base_calories: 450,
+          base_protein_g: 35,
+          base_carbs_g: 8,
+          base_fat_g: 28,
+          base_fiber_g: 1,
+          estimated: true,
+          confidence: 0.6,
+          assumptions: ["הערכת מנת שווארמה בצלחת ללא תוספת אורז"],
+          nutrition_source: "ai_estimate",
+          needs_review: false,
+        };
+      return new Response(JSON.stringify({
+        candidates: [{ content: { parts: [{ text: JSON.stringify({ items: [item] }) }] } }],
+        usageMetadata: { promptTokenCount: 20, candidatesTokenCount: 40 },
+      }), { status: 200 });
+    }) as typeof fetch,
+  });
+  assertEquals(filled.items.map((item) => item.name), ["שווארמה בצלחת", "אורז", "סלט"]);
+  assertEquals(filled.items[0].needs_review, false);
+  assertEquals(filled.items[0].base_calories, 450);
+  assertEquals(filled.items[1].food_item_id, "rice");
+  assertEquals(filled.items[2].base_calories, 30);
+});
+
 Deno.test("half serving already in the estimate is not halved again", async () => {
   const draft = resolveHealthText("חצי אבוקדו", catalog);
   const filled = await fillUnresolvedItems(draft.items, catalog, {
