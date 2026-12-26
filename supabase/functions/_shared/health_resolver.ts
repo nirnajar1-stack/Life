@@ -342,7 +342,8 @@ function resolvePhrase(
   const identityText = parsed.rest || normalizeHealthText(phrase);
   const match = matchIdentity(identityText, catalog);
 
-  if (match.kind === "food") {
+  const strongFood = match.kind === "food" && match.stage !== "contains" && match.stage !== "history";
+  if (strongFood && match.kind === "food") {
     return {
       items: [foodItem(match.food, parsed.quantity, parsed.unit, match.stage, match.confidence, catalog)],
       packageMealType: null,
@@ -360,10 +361,10 @@ function resolvePhrase(
     const parts = splitConjunction(identityText);
     if (parts.length > 1) {
       const resolvedParts = parts.map((part) => resolvePhrase(part, catalog, false));
-      const allResolved = resolvedParts.every((part) =>
-        part.items.length > 0 && part.items.every((item) => item.food_item_id && !item.reason)
+      const anyResolved = resolvedParts.some((part) =>
+        part.items.some((item) => item.food_item_id && !item.reason)
       );
-      if (allResolved) {
+      if (anyResolved) {
         if (parsed.quantity != null && resolvedParts[0].items.length === 1) {
           const first = resolvedParts[0].items[0];
           const food = foodById(catalog, first.food_item_id);
@@ -390,6 +391,14 @@ function resolvePhrase(
         };
       }
     }
+  }
+
+  if (match.kind === "food") {
+    return {
+      items: [foodItem(match.food, parsed.quantity, parsed.unit, match.stage, match.confidence, catalog)],
+      packageMealType: null,
+      matchedPackageId: null,
+    };
   }
 
   if (match.kind === "ambiguous") {
@@ -491,6 +500,13 @@ export function resolveHealthText(rawText: string, catalog: ResolverCatalog): Re
       : Math.min(...confidences),
     items,
   };
+}
+
+export function unresolvedFragments(items: ResolvedItem[]): string[] {
+  return items
+    .filter((item) => item.food_item_id == null && item.reason === "unresolved_item")
+    .map((item) => item.name.trim())
+    .filter(Boolean);
 }
 
 export function reresolveDraftItems(

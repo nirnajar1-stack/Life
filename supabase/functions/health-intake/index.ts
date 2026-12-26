@@ -1,4 +1,6 @@
 import { resolveMealType, isMealType } from "../_shared/health_meal_type.ts";
+import { fillUnresolvedItems } from "../_shared/health_gemini_fill.ts";
+import { readGeminiConfig } from "../_shared/health_gemini.ts";
 import {
   bodyHasUserId,
   callHealthRpc,
@@ -54,6 +56,31 @@ Deno.serve(localPort ? { port: localPort } : {}, async (req) => {
       p_user_id: user.id,
     });
     const resolved = resolveHealthText(rawText, catalog);
+    const config = readGeminiConfig();
+    const filled = await fillUnresolvedItems(resolved.items, catalog, {
+      config,
+      reserve: async () => {
+        const reserved = await callHealthRpc<{ allowed?: boolean }>(admin, "health_reserve_ai_call", {
+          p_user_id: user.id,
+          p_daily_limit: config.dailyLimit,
+          p_monthly_limit: config.monthlyLimit,
+        });
+        return reserved.allowed === true;
+      },
+    });
+
+    for (const call of filled.calls) {
+      await callHealthRpc(admin, "health_log_ai_call", {
+        p_user_id: user.id,
+        p_model: call.model,
+        p_latency_ms: call.latencyMs,
+        p_prompt_tokens: call.promptTokens,
+        p_output_tokens: call.outputTokens,
+        p_status: call.ok ? "ok" : "error",
+        p_error_code: call.error,
+      });
+    }
+
     const meal = resolveMealType({
       userMealType: mealType,
       packageMealType: resolved.packageMealType,
@@ -68,9 +95,9 @@ Deno.serve(localPort ? { port: localPort } : {}, async (req) => {
       p_raw_text: rawText,
       p_matched_package_id: resolved.matchedPackageId,
       p_confidence: resolved.confidence,
-      p_items: resolved.items,
+      p_items: filled.items,
     });
-    return jsonResponse({ draft });
+    return jsonResponse({ draft, gemini: filled.gemini });
   } catch (error) {
     const message = error instanceof Error ? error.message : "intake_failed";
     return jsonResponse({ error: message }, 400);

@@ -54,17 +54,36 @@ class HealthLibraryScreen extends ConsumerWidget {
                     contentPadding: EdgeInsets.zero,
                     title: Text(food.name),
                     subtitle: Text(
-                      '${healthKcalLabel(food.calories)} · ${healthGrams(food.proteinG)}g חלבון',
+                      [
+                        '${healthKcalLabel(food.calories)} · ${healthGrams(food.proteinG)}g חלבון',
+                        if (food.estimated) 'משוער',
+                        if (food.estimatedWeightG != null)
+                          'משקל משוער ${healthGrams(food.estimatedWeightG!)} גרם',
+                        if (food.assumptions.isNotEmpty) food.assumptions.join(' · '),
+                      ].join(' · '),
                     ),
                     onTap: () => showAdaptiveForm(
                       context: context,
                       form: FoodItemFormScreen(food: food),
                     ),
-                    trailing: IconButton(
-                      tooltip: 'ארכיון',
-                      onPressed: () =>
-                          ref.read(healthActionsProvider).archiveFood(food.id),
-                      icon: const Icon(Icons.archive_outlined),
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (food.estimated)
+                          IconButton(
+                            tooltip: 'אימתתי את הערכים',
+                            onPressed: () => ref
+                                .read(healthActionsProvider)
+                                .verifyFood(food.id),
+                            icon: const Icon(Icons.verified_outlined),
+                          ),
+                        IconButton(
+                          tooltip: 'ארכיון',
+                          onPressed: () =>
+                              ref.read(healthActionsProvider).archiveFood(food.id),
+                          icon: const Icon(Icons.archive_outlined),
+                        ),
+                      ],
                     ),
                   ),
               ],

@@ -4,6 +4,14 @@ String healthKcal(double value) => value.round().toString();
 
 String healthKcalLabel(double value) => '${healthKcal(value)} קק״ל';
 
+String healthMissingLabel() => 'חסר';
+
+String healthOptionalKcal(double? value) =>
+    value == null ? healthMissingLabel() : healthKcalLabel(value);
+
+String healthOptionalGrams(double? value) =>
+    value == null ? healthMissingLabel() : '${healthGrams(value)}g';
+
 String healthGrams(double value) {
   if (value == value.roundToDouble()) return value.round().toString();
   return value.toStringAsFixed(1);
@@ -39,6 +47,7 @@ String healthBlockReasonLabel(String reason) {
     'ambiguous_match' => 'יש התאמה לא ודאית',
     'missing_unit_conversion' => 'חסרה המרת יחידה',
     'food_unavailable' => 'המזון אינו זמין',
+    'needs_review' => 'יש ערך שדורש בדיקה',
     _ => 'יש פריט שלא זוהה',
   };
 }

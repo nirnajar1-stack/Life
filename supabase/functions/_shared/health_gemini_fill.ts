@@ -1,0 +1,189 @@
+import {
+  estimateMealWithGemini,
+  logGeminiCall,
+  readGeminiConfig,
+  type GeminiCallResult,
+  type GeminiConfig,
+  type GeminiItem,
+} from "./health_gemini.ts";
+import {
+  resolveHealthText,
+  unresolvedFragments,
+  type ResolvedItem,
+  type ResolverCatalog,
+} from "./health_resolver.ts";
+
+export type GeminiFillStatus = {
+  attempted: boolean;
+  ok: boolean;
+  error: string | null;
+  model: string | null;
+};
+
+export type GeminiFillResult = {
+  items: ResolvedItem[];
+  gemini: GeminiFillStatus;
+  calls: GeminiCallResult[];
+};
+
+type DraftItemPayload = Record<string, unknown>;
+
+function catalogItemFromName(
+  name: string,
+  quantity: number,
+  servingUnit: string | null,
+  catalog: ResolverCatalog,
+): ResolvedItem | null {
+  const resolved = resolveHealthText(name, catalog);
+  if (resolved.items.length !== 1) return null;
+  const item = resolved.items[0];
+  if (!item.food_item_id || item.reason === "ambiguous_match") return null;
+  return {
+    ...item,
+    quantity: quantity > 0 ? quantity : item.quantity,
+    serving_unit: servingUnit ?? item.serving_unit,
+    serving_amount: servingUnit && servingUnit !== item.serving_unit ? 1 : item.serving_amount,
+  };
+}
+
+function geminiDraftItem(item: GeminiItem, sourceQuantity: number | null, sourceUnit: string | null): DraftItemPayload {
+  const quantity = sourceQuantity && sourceQuantity > 0 ? sourceQuantity : item.quantity;
+  const servingUnit = sourceUnit ?? item.serving_unit;
+  const servingAmount = sourceUnit && sourceUnit !== item.serving_unit ? 1 : item.serving_amount;
+  return {
+    name: item.name,
+    brand: item.brand,
+    food_item_id: null,
+    quantity,
+    serving_amount: servingAmount,
+    serving_unit: servingUnit,
+    match_stage: "gemini",
+    confidence: item.confidence,
+    reason: item.needs_review ? "needs_review" : null,
+    candidates: [],
+    nutrition_source: "ai_estimate",
+    estimated: true,
+    assumptions: item.assumptions,
+    estimated_weight_g: item.estimated_weight_g,
+    needs_review: item.needs_review,
+    base_serving_amount: item.serving_amount,
+    base_serving_unit: item.serving_unit,
+    base_calories: item.base_calories,
+    base_protein_g: item.base_protein_g,
+    base_carbs_g: item.base_carbs_g,
+    base_fat_g: item.base_fat_g,
+    base_fiber_g: item.base_fiber_g,
+  };
+}
+
+function fragmentText(item: ResolvedItem): string {
+  const unit = item.serving_unit && item.serving_unit !== "unit" ? ` ${item.serving_unit}` : "";
+  const quantity = item.quantity && item.quantity !== 1 ? `${item.quantity} ` : "";
+  return `${quantity}${item.name}${unit}`.trim();
+}
+
+export async function fillUnresolvedItems(
+  items: ResolvedItem[],
+  catalog: ResolverCatalog,
+  options: {
+    config?: GeminiConfig;
+    reserve?: () => Promise<boolean>;
+  } = {},
+): Promise<{ items: DraftItemPayload[]; gemini: GeminiFillStatus; calls: GeminiCallResult[] }> {
+  const config = options.config ?? readGeminiConfig();
+  const missing = unresolvedFragments(items);
+  const payload: DraftItemPayload[] = items.map((item) => ({ ...item }));
+
+  if (missing.length === 0) {
+    return {
+      items: payload,
+      gemini: { attempted: false, ok: true, error: null, model: null },
+      calls: [],
+    };
+  }
+
+  if (!config.enabled) {
+    return {
+      items: payload,
+      gemini: { attempted: false, ok: false, error: "gemini_disabled", model: config.model },
+      calls: [],
+    };
+  }
+
+  if (options.reserve) {
+    const allowed = await options.reserve();
+    if (!allowed) {
+      return {
+        items: payload,
+        gemini: { attempted: true, ok: false, error: "gemini_rate_limited", model: config.model },
+        calls: [],
+      };
+    }
+  }
+
+  const calls: GeminiCallResult[] = [];
+  const replacements = new Map<number, DraftItemPayload[]>();
+  let failure: string | null = null;
+
+  for (let index = 0; index < items.length; index++) {
+    const item = items[index];
+    if (item.food_item_id != null || item.reason !== "unresolved_item") continue;
+
+    const result = await estimateMealWithGemini(fragmentText(item), config);
+    logGeminiCall(result);
+    calls.push(result);
+    if (!result.ok) {
+      failure = result.error;
+      break;
+    }
+
+    const next: DraftItemPayload[] = [];
+    for (const estimated of result.items) {
+      const catalogHit = catalogItemFromName(
+        estimated.name,
+        item.quantity,
+        item.serving_unit === "unit" ? null : item.serving_unit,
+        catalog,
+      );
+      if (catalogHit) {
+        next.push({ ...catalogHit });
+        continue;
+      }
+      const ambiguous = resolveHealthText(estimated.name, catalog);
+      if (ambiguous.items[0]?.reason === "ambiguous_match") {
+        next.push({
+          ...ambiguous.items[0],
+          quantity: item.quantity,
+        });
+        continue;
+      }
+      next.push(geminiDraftItem(
+        estimated,
+        item.quantity !== 1 || item.serving_unit !== "unit" ? item.quantity : null,
+        item.serving_unit !== "unit" ? item.serving_unit : null,
+      ));
+    }
+    replacements.set(index, next);
+  }
+
+  if (failure) {
+    return {
+      items: payload,
+      gemini: { attempted: true, ok: false, error: failure, model: config.mock ? "mock" : config.model },
+      calls,
+    };
+  }
+
+  const merged: DraftItemPayload[] = [];
+  for (let index = 0; index < payload.length; index++) {
+    const replacement = replacements.get(index);
+    if (replacement) merged.push(...replacement);
+    else merged.push(payload[index]);
+  }
+
+  return {
+    items: merged,
+    gemini: { attempted: true, ok: true, error: null, model: config.mock ? "mock" : config.model },
+    calls,
+  };
+}

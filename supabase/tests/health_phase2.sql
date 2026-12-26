@@ -27,6 +27,20 @@ begin
     (v_user_b, 'phase2-b@example.test')
   on conflict (id) do nothing;
 
+  delete from public.meal_draft_items where user_id in (v_user_a, v_user_b);
+  delete from public.meal_drafts where user_id in (v_user_a, v_user_b);
+  delete from public.meal_log_items where user_id in (v_user_a, v_user_b);
+  update public.meal_pattern_stats set last_meal_log_id = null, saved_package_id = null where user_id in (v_user_a, v_user_b);
+  delete from public.meal_logs where user_id in (v_user_a, v_user_b);
+  delete from public.meal_package_items where user_id in (v_user_a, v_user_b);
+  delete from public.food_aliases where user_id in (v_user_a, v_user_b);
+  delete from public.meal_packages where user_id in (v_user_a, v_user_b);
+  delete from public.meal_pattern_stats where user_id in (v_user_a, v_user_b);
+  delete from public.food_item_conversions where user_id in (v_user_a, v_user_b);
+  delete from public.food_items where user_id in (v_user_a, v_user_b);
+  delete from public.health_ai_usage where user_id in (v_user_a, v_user_b);
+  delete from public.health_ai_calls where user_id in (v_user_a, v_user_b);
+
   insert into public.food_items (
     id, user_id, name, serving_amount, serving_unit, calories, protein_g, carbs_g, fat_g, fiber_g, source
   ) values
@@ -270,7 +284,7 @@ begin
 
   begin
     set local role service_role;
-    perform private.health_commit_draft(v_user_a, v_draft_id);
+    perform private.health_commit_draft(v_user_a, v_draft_id, '{}', '[]'::jsonb);
     raise exception 'service_role private commit should fail';
   exception
     when insufficient_privilege then

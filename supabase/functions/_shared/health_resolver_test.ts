@@ -54,6 +54,14 @@ Deno.test("banana and milk split only when both sides resolve", () => {
   assertEquals(draft.items.map((item) => item.food_item_id), ["banana", "milk"]);
 });
 
+Deno.test("mixed meal keeps the catalog match and leaves the unknown part", () => {
+  const draft = resolveHealthText("בננה וחביתה", catalog);
+  assertEquals(draft.items[0].food_item_id, "banana");
+  assertEquals(draft.items[1].food_item_id, null);
+  assertEquals(draft.items[1].reason, "unresolved_item");
+  assertEquals(draft.items[1].name, "חביתה");
+});
+
 Deno.test("vav inside a word is not a separator", () => {
   const draft = resolveHealthText("שוקולד", catalog);
   assertEquals(draft.items.length, 1);

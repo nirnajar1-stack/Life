@@ -132,22 +132,64 @@ Deno.serve(localPort ? { port: localPort } : {}, async (req) => {
       p_user_id: user.id,
     });
     const rawItems = Array.isArray(body.items) ? body.items : [];
-    const resolvedItems = reresolveDraftItems(
-      rawItems.map((item) => {
-        const row = item as Record<string, unknown>;
-        return {
-          text: typeof row.text === "string" ? row.text : null,
-          name: typeof row.name === "string" ? row.name : null,
-          food_item_id: typeof row.food_item_id === "string" ? row.food_item_id : null,
-          quantity: typeof row.quantity === "number" ? row.quantity : null,
-          serving_amount: typeof row.serving_amount === "number" ? row.serving_amount : null,
-          serving_unit: typeof row.serving_unit === "string" ? row.serving_unit : null,
-        };
-      }),
-      catalog,
-    );
+    const existingItems = Array.isArray(existing.items)
+      ? existing.items as Array<Record<string, unknown>>
+      : [];
+    const prepared: Record<string, unknown>[] = [];
 
-    if (resolvedItems.some((item) => item.reason === "food_unavailable" && item.food_item_id == null)) {
+    for (const raw of rawItems) {
+      const row = raw as Record<string, unknown>;
+      const previous = existingItems.find((item) => item.id === row.id) ?? null;
+      const source = typeof row.nutrition_source === "string"
+        ? row.nutrition_source
+        : (typeof previous?.nutrition_source === "string" ? previous.nutrition_source : null);
+      const foodId = typeof row.food_item_id === "string" ? row.food_item_id : null;
+      const keepEstimate = source === "ai_estimate" || source === "manual" ||
+        (foodId == null && previous?.base_calories != null);
+      const valuesVerified = typeof row.values_verified === "boolean"
+        ? row.values_verified
+        : previous?.values_verified === true;
+
+      if (keepEstimate && foodId == null) {
+        prepared.push({
+          ...(previous ?? {}),
+          ...row,
+          food_item_id: null,
+          nutrition_source: row.manual_edit === true ? "manual" : (source ?? "ai_estimate"),
+          values_verified: valuesVerified,
+          estimated: !valuesVerified,
+          manual_edit: row.manual_edit === true,
+        });
+        continue;
+      }
+
+      if (row.manual_edit === true) {
+        prepared.push({
+          ...(previous ?? {}),
+          ...row,
+          nutrition_source: "manual",
+          values_verified: valuesVerified,
+          estimated: !valuesVerified,
+          manual_edit: true,
+        });
+        continue;
+      }
+
+      const resolved = reresolveDraftItems([{
+        text: typeof row.text === "string" ? row.text : null,
+        name: typeof row.name === "string" ? row.name : null,
+        food_item_id: foodId,
+        quantity: typeof row.quantity === "number" ? row.quantity : null,
+        serving_amount: typeof row.serving_amount === "number" ? row.serving_amount : null,
+        serving_unit: typeof row.serving_unit === "string" ? row.serving_unit : null,
+      }], catalog);
+      prepared.push(...resolved.map((item) => ({
+        ...item,
+        values_verified: valuesVerified,
+      })));
+    }
+
+    if (prepared.some((item) => item.reason === "food_unavailable" && item.food_item_id == null)) {
       const requestedForeign = rawItems.some((item) => {
         const row = item as Record<string, unknown>;
         return typeof row.food_item_id === "string" &&
@@ -165,7 +207,7 @@ Deno.serve(localPort ? { port: localPort } : {}, async (req) => {
       p_eaten_at: eatenAt?.toISOString() ?? null,
       p_matched_package_id: existing.matched_package_id ?? null,
       p_confidence: existing.confidence ?? null,
-      p_items: resolvedItems,
+      p_items: prepared,
     });
     return jsonResponse({ draft });
   } catch (error) {
