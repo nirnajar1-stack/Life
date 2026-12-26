@@ -40,6 +40,7 @@ class _MealPackageFormScreenState extends ConsumerState<MealPackageFormScreen> {
   var _favorite = false;
   var _saving = false;
   String? _error;
+  String? _savedPackageId;
   final _items = <MealPackageItem>[];
 
   @override
@@ -86,18 +87,25 @@ class _MealPackageFormScreenState extends ConsumerState<MealPackageFormScreen> {
     });
     try {
       final saved = await ref.read(healthActionsProvider).savePackage(
-            packageId: widget.mealPackage?.id,
+            packageId: widget.mealPackage?.id ?? _savedPackageId,
             name: _name.text.trim(),
             mealType: _mealType,
             isFavorite: _favorite,
             items: _items,
           );
+      _savedPackageId = saved.id;
       final patternKey = widget.patternKey;
       if (patternKey != null) {
-        await ref.read(healthActionsProvider).linkSavedPackage(
-              patternKey: patternKey,
-              packageId: saved.id,
-            );
+        try {
+          await ref.read(healthActionsProvider).linkSavedPackage(
+                patternKey: patternKey,
+                packageId: saved.id,
+              );
+        } catch (_) {
+          if (!mounted) return;
+          setState(() => _error = 'החבילה נשמרה, אבל הקישור לדפוס נכשל');
+          return;
+        }
       }
       if (!mounted) return;
       Navigator.of(context).pop(true);

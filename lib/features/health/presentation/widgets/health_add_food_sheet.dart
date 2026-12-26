@@ -112,7 +112,7 @@ class _FoodTile extends ConsumerWidget {
       contentPadding: EdgeInsets.zero,
       title: Text(food.name),
       subtitle: Text(
-        '${healthKcal(food.calories)} kcal · ${healthGrams(food.proteinG)}g חלבון',
+        '${healthKcalLabel(food.calories)} · ${healthGrams(food.proteinG)}g חלבון',
       ),
       onTap: () => _add(
         context,
@@ -144,7 +144,7 @@ class _PackageTile extends ConsumerWidget {
       contentPadding: EdgeInsets.zero,
       title: Text(mealPackage.name),
       subtitle: Text(
-        '${healthKcal(mealPackage.totalCalories)} kcal · ${healthGrams(mealPackage.totalProteinG)}g חלבון',
+        '${healthKcalLabel(mealPackage.totalCalories)} · ${healthGrams(mealPackage.totalProteinG)}g חלבון',
       ),
       onTap: () => _add(
         context,

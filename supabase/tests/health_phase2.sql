@@ -65,6 +65,25 @@ begin
   );
   v_draft_id := (v_draft->>'id')::uuid;
 
+  set local role service_role;
+  v_draft := public.health_create_draft(
+    v_user_a, 'סדר', 'lunch', 'time_suggestion', '2026-12-19T11:00:00Z', 'מעדן חלבון ובננה', null, 1,
+    jsonb_build_array(
+      jsonb_build_object(
+        'name', 'מעדן חלבון', 'food_item_id', v_food_a, 'quantity', 1, 'serving_amount', 1,
+        'serving_unit', 'unit', 'match_stage', 'alias', 'candidates', '[]'::jsonb
+      ),
+      jsonb_build_object(
+        'name', 'בננה', 'food_item_id', v_food_a, 'quantity', 1, 'serving_amount', 1,
+        'serving_unit', 'unit', 'match_stage', 'alias', 'candidates', '[]'::jsonb
+      )
+    )
+  );
+  if v_draft->'items'->0->>'name' <> 'מעדן חלבון' or v_draft->'items'->1->>'name' <> 'בננה' then
+    raise exception 'draft items should keep intake order: %', v_draft->'items';
+  end if;
+  perform public.health_discard_draft(v_user_a, (v_draft->>'id')::uuid);
+
   if public.health_read_draft(v_user_b, v_draft_id) is not null then
     raise exception 'cross-user draft read leaked';
   end if;
@@ -90,6 +109,7 @@ begin
   end;
 
   v_first := public.health_commit_draft(v_user_a, v_draft_id);
+  v_pattern := v_first->'meal_log'->>'pattern_key';
   if (v_first->>'ok')::boolean is not true or (v_first->>'idempotent_replay')::boolean is not false then
     raise exception 'first commit failed: %', v_first;
   end if;
@@ -143,7 +163,11 @@ begin
     raise exception 'draft_changed created a meal';
   end if;
 
-  -- occurrences 2 and 3: no suggestion. occurrence 4: suggest again.
+  set local role service_role;
+  perform public.health_mark_pattern_suggestion(v_user_a, v_pattern);
+  reset role;
+
+  -- occurrences 2 and 3: no suggestion. occurrence 4: suggest again after a dismiss.
   for v_count in 2..4 loop
     set local role service_role;
     v_draft := public.health_create_draft(

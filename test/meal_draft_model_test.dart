@@ -38,6 +38,7 @@ void main() {
     expect(draft.canCommit, isTrue);
     expect(draft.mealTypeSource, 'time_suggestion');
     expect(draft.items.single.foodItemId, 'food-1');
+    expect(draft.items.single.toUpdateJson()['serving_amount'], 1);
   });
 
   test('maps commit replay and package suggestion', () {

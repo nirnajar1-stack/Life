@@ -212,7 +212,8 @@ class HealthRepository {
     final itemRows = await _client
         .from('meal_draft_items')
         .select()
-        .inFilter('meal_draft_id', drafts.map((draft) => draft.id).toList());
+        .inFilter('meal_draft_id', drafts.map((draft) => draft.id).toList())
+        .order('sort_order');
     final items = (itemRows as List)
         .map((row) => Map<String, dynamic>.from(row as Map))
         .toList();

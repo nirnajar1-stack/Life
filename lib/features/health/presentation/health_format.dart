@@ -2,6 +2,8 @@ String healthLtr(String value) => '\u2066$value\u2069';
 
 String healthKcal(double value) => value.round().toString();
 
+String healthKcalLabel(double value) => '${healthKcal(value)} קק״ל';
+
 String healthGrams(double value) {
   if (value == value.roundToDouble()) return value.round().toString();
   return value.toStringAsFixed(1);

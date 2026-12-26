@@ -498,6 +498,7 @@ export function reresolveDraftItems(
     text?: string | null;
     food_item_id?: string | null;
     quantity?: number | null;
+    serving_amount?: number | null;
     serving_unit?: string | null;
     name?: string | null;
   }>,
@@ -511,14 +512,18 @@ export function reresolveDraftItems(
         resolved.push(unresolvedItem(item.name ?? item.text ?? "פריט", item.quantity ?? 1, item.serving_unit ?? null, "food_unavailable"));
         continue;
       }
-      resolved.push(foodItem(
+      const next = foodItem(
         food,
         item.quantity ?? 1,
         item.serving_unit ?? null,
         "user",
         1,
         catalog,
-      ));
+      );
+      if (item.serving_amount != null && item.serving_amount > 0) {
+        next.serving_amount = item.serving_amount;
+      }
+      resolved.push(next);
       continue;
     }
     const text = (item.text ?? item.name ?? "").trim();

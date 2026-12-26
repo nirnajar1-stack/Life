@@ -141,7 +141,7 @@ class _HealthTodayBody extends ConsumerWidget {
                           const SizedBox(height: 6),
                           Text(
                             healthLtr(
-                              '${healthKcal(today.remainingCalories ?? 0)} kcal · ${healthGrams(today.remainingProteinG ?? 0)}g חלבון',
+                              '${healthKcalLabel(today.remainingCalories ?? 0)} · ${healthGrams(today.remainingProteinG ?? 0)}g חלבון',
                             ),
                             key: const Key('health-remaining'),
                           ),

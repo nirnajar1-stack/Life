@@ -54,7 +54,7 @@ class HealthLibraryScreen extends ConsumerWidget {
                     contentPadding: EdgeInsets.zero,
                     title: Text(food.name),
                     subtitle: Text(
-                      '${healthKcal(food.calories)} kcal · ${healthGrams(food.proteinG)}g חלבון',
+                      '${healthKcalLabel(food.calories)} · ${healthGrams(food.proteinG)}g חלבון',
                     ),
                     onTap: () => showAdaptiveForm(
                       context: context,
@@ -100,7 +100,7 @@ class HealthLibraryScreen extends ConsumerWidget {
                     contentPadding: EdgeInsets.zero,
                     title: Text(mealPackage.name),
                     subtitle: Text(
-                      '${healthKcal(mealPackage.totalCalories)} kcal · ${healthGrams(mealPackage.totalProteinG)}g חלבון',
+                      '${healthKcalLabel(mealPackage.totalCalories)} · ${healthGrams(mealPackage.totalProteinG)}g חלבון',
                     ),
                     onTap: () => showAdaptiveForm(
                       context: context,

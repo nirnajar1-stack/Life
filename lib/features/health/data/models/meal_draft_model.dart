@@ -100,6 +100,7 @@ class MealDraftItem {
       'name': name,
       'food_item_id': foodItemId,
       'quantity': quantity,
+      'serving_amount': servingAmount,
       'serving_unit': servingUnit,
     };
   }

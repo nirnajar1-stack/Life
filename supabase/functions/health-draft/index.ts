@@ -1,4 +1,4 @@
-import { isMealType } from "../_shared/health_meal_type.ts";
+import { isMealType, suggestMealTypeByTime } from "../_shared/health_meal_type.ts";
 import {
   bodyHasUserId,
   callHealthRpc,
@@ -110,10 +110,23 @@ Deno.serve(localPort ? { port: localPort } : {}, async (req) => {
       return jsonResponse({ error: "draft_not_open" }, 409);
     }
 
-    const mealType = typeof body.meal_type === "string" ? body.meal_type : null;
-    if (mealType != null && !isMealType(mealType)) {
+    const requestedMealType = typeof body.meal_type === "string" ? body.meal_type : null;
+    if (requestedMealType != null && !isMealType(requestedMealType)) {
       return jsonResponse({ error: "invalid_meal_type" }, 400);
     }
+    const eatenAt = typeof body.eaten_at === "string" && body.eaten_at
+      ? new Date(body.eaten_at)
+      : null;
+    if (eatenAt != null && Number.isNaN(eatenAt.getTime())) {
+      return jsonResponse({ error: "invalid_eaten_at" }, 400);
+    }
+    const keepChosenType = existing.meal_type_source === "user" ||
+      existing.meal_type_source === "package";
+    const mealType = requestedMealType ??
+      (!keepChosenType && eatenAt != null ? suggestMealTypeByTime(eatenAt) : null);
+    const mealTypeSource = requestedMealType != null
+      ? "user"
+      : (mealType != null ? "time_suggestion" : null);
 
     const catalog = await callHealthRpc<ResolverCatalog>(admin, "health_load_catalog", {
       p_user_id: user.id,
@@ -127,6 +140,7 @@ Deno.serve(localPort ? { port: localPort } : {}, async (req) => {
           name: typeof row.name === "string" ? row.name : null,
           food_item_id: typeof row.food_item_id === "string" ? row.food_item_id : null,
           quantity: typeof row.quantity === "number" ? row.quantity : null,
+          serving_amount: typeof row.serving_amount === "number" ? row.serving_amount : null,
           serving_unit: typeof row.serving_unit === "string" ? row.serving_unit : null,
         };
       }),
@@ -147,8 +161,8 @@ Deno.serve(localPort ? { port: localPort } : {}, async (req) => {
       p_draft_id: draftId,
       p_name: typeof body.name === "string" ? body.name : null,
       p_meal_type: mealType,
-      p_meal_type_source: mealType != null ? "user" : null,
-      p_eaten_at: typeof body.eaten_at === "string" ? body.eaten_at : null,
+      p_meal_type_source: mealTypeSource,
+      p_eaten_at: eatenAt?.toISOString() ?? null,
       p_matched_package_id: existing.matched_package_id ?? null,
       p_confidence: existing.confidence ?? null,
       p_items: resolvedItems,

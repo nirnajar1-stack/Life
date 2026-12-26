@@ -208,6 +208,7 @@ class _MealDraftReviewScreenState extends ConsumerState<MealDraftReviewScreen> {
       picked.minute,
     );
     setState(() => _eatenAt = nextWall.subtract(offset));
+    await _saveEdits();
   }
 
   Future<FoodItem?> _pickFood() async {
@@ -302,7 +303,7 @@ class _MealDraftReviewScreenState extends ConsumerState<MealDraftReviewScreen> {
       body: AppLayout.constrain(
         context: context,
         child: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
         children: [
           Text(
             _draft.rawText ?? _draft.name,
@@ -355,23 +356,6 @@ class _MealDraftReviewScreenState extends ConsumerState<MealDraftReviewScreen> {
             onPressed: _busy ? null : _addItem,
             child: const Text('הוסף פריט'),
           ),
-          const SizedBox(height: 8),
-          Text(
-            'סיכום: ${healthKcal(totals.calories)} קלוריות · ${healthGrams(totals.proteinG)}g חלבון · ${healthGrams(totals.carbsG)}g פחמימות · ${healthGrams(totals.fatG)}g שומן · ${healthGrams(totals.fiberG)}g סיבים',
-            key: const Key('health-draft-summary'),
-            style: const TextStyle(fontWeight: FontWeight.w800),
-          ),
-          if (_draft.blockReason != null) ...[
-            const SizedBox(height: 8),
-            Text(
-              'לא ניתן לאשר: ${healthBlockReasonLabel(_draft.blockReason!)}',
-              key: const Key('health-draft-block'),
-              style: const TextStyle(color: AppColors.danger),
-            ),
-          ],
-          if (_error != null)
-            Text(_error!, style: const TextStyle(color: AppColors.danger)),
-          const SizedBox(height: 16),
           OutlinedButton(
             key: const Key('health-draft-update'),
             onPressed: _busy ? null : _saveEdits,
@@ -392,7 +376,24 @@ class _MealDraftReviewScreenState extends ConsumerState<MealDraftReviewScreen> {
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
+                  Text(
+                    'סיכום: ${healthKcalLabel(totals.calories)} · ${healthGrams(totals.proteinG)}g חלבון · ${healthGrams(totals.carbsG)}g פחמימות · ${healthGrams(totals.fatG)}g שומן · ${healthGrams(totals.fiberG)}g סיבים',
+                    key: const Key('health-draft-summary'),
+                    style: const TextStyle(fontWeight: FontWeight.w800),
+                  ),
+                  if (_draft.blockReason != null) ...[
+                    const SizedBox(height: 6),
+                    Text(
+                      'לא ניתן לאשר: ${healthBlockReasonLabel(_draft.blockReason!)}',
+                      key: const Key('health-draft-block'),
+                      style: const TextStyle(color: AppColors.danger),
+                    ),
+                  ],
+                  if (_error != null)
+                    Text(_error!, style: const TextStyle(color: AppColors.danger)),
+                  const SizedBox(height: 8),
                   Semantics(
                     identifier: 'health-draft-commit',
                     button: true,
@@ -456,7 +457,7 @@ class _MealDraftReviewScreenState extends ConsumerState<MealDraftReviewScreen> {
             const SizedBox(height: 6),
             Text(
               item.resolved
-                  ? '${healthKcal(item.calories)} קלוריות · ${healthGrams(item.proteinG)}g חלבון · ${healthGrams(item.carbsG)}g פחמימות · ${healthGrams(item.fatG)}g שומן · ${healthGrams(item.fiberG)}g סיבים'
+                  ? '${healthKcalLabel(item.calories)} · ${healthGrams(item.proteinG)}g חלבון · ${healthGrams(item.carbsG)}g פחמימות · ${healthGrams(item.fatG)}g שומן · ${healthGrams(item.fiberG)}g סיבים'
                   : 'אין ערכים תזונתיים עד לבחירת מזון',
             ),
             if (item.candidates.isNotEmpty)

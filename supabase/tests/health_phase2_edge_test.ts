@@ -76,8 +76,80 @@ const items = draft.items as Array<Record<string, unknown>>;
 assert(draft.meal_type === "breakfast", `expected breakfast, got ${draft.meal_type}`);
 assert(draft.meal_type_source === "time_suggestion", "meal type should come from time");
 assert(items.length === 2, `expected banana and milk, got ${items.length}`);
+assert(items[0]?.name === "בננה" && items[1]?.name === "חלב", `items should keep intake order, got ${items.map((item) => item.name).join(",")}`);
 assert(items.every((item) => item.resolved === true), "both items should resolve");
 assert(draft.can_commit === true, "resolved draft should be commitable");
+
+const timeUpdate = await call("health-draft", tokenA, {
+  action: "update",
+  draft_id: draftId,
+  eaten_at: "2026-12-19T11:00:00Z",
+  items: items.map((item) => ({
+    name: item.name,
+    food_item_id: item.food_item_id,
+    quantity: item.quantity,
+    serving_unit: item.serving_unit,
+  })),
+});
+assert(timeUpdate.status === 200, `time update failed: ${timeUpdate.status} ${JSON.stringify(timeUpdate.payload)}`);
+const timeDraft = timeUpdate.payload.draft as Record<string, unknown>;
+assert(timeDraft.meal_type === "lunch", `time suggestion should become lunch, got ${timeDraft.meal_type}`);
+assert(timeDraft.meal_type_source === "time_suggestion", "time change should keep time_suggestion");
+
+const manualUpdate = await call("health-draft", tokenA, {
+  action: "update",
+  draft_id: draftId,
+  meal_type: "dinner",
+  eaten_at: "2026-12-19T06:00:00Z",
+  items: items.map((item) => ({
+    name: item.name,
+    food_item_id: item.food_item_id,
+    quantity: item.quantity,
+    serving_unit: item.serving_unit,
+  })),
+});
+assert(manualUpdate.status === 200, `manual meal type update failed: ${manualUpdate.status}`);
+const manualDraft = manualUpdate.payload.draft as Record<string, unknown>;
+assert(manualDraft.meal_type === "dinner" && manualDraft.meal_type_source === "user", "manual meal type should stick");
+
+const keepManual = await call("health-draft", tokenA, {
+  action: "update",
+  draft_id: draftId,
+  eaten_at: "2026-12-19T11:00:00Z",
+  items: items.map((item) => ({
+    name: item.name,
+    food_item_id: item.food_item_id,
+    quantity: item.quantity,
+    serving_unit: item.serving_unit,
+  })),
+});
+assert(keepManual.status === 200, `manual keep update failed: ${keepManual.status}`);
+const keptDraft = keepManual.payload.draft as Record<string, unknown>;
+assert(keptDraft.meal_type === "dinner" && keptDraft.meal_type_source === "user", "manual meal type should survive a time change");
+
+const riceIntake = await call("health-intake", tokenA, { raw_text: "אורז" });
+assert(riceIntake.status === 200, `rice intake failed: ${riceIntake.status}`);
+const riceDraft = riceIntake.payload.draft as Record<string, unknown>;
+const riceItems = riceDraft.items as Array<Record<string, unknown>>;
+const riceBefore = riceItems[0];
+assert(riceBefore != null, "rice draft should contain one item");
+const riceUpdate = await call("health-draft", tokenA, {
+  action: "update",
+  draft_id: riceDraft.id,
+  eaten_at: "2026-12-19T06:00:00Z",
+  items: riceItems.map((item) => ({
+    name: item.name,
+    food_item_id: item.food_item_id,
+    quantity: item.quantity,
+    serving_amount: item.serving_amount,
+    serving_unit: item.serving_unit,
+  })),
+});
+assert(riceUpdate.status === 200, `rice update failed: ${riceUpdate.status} ${JSON.stringify(riceUpdate.payload)}`);
+const riceAfter = ((riceUpdate.payload.draft as Record<string, unknown>).items as Array<Record<string, unknown>>)[0];
+assert(riceAfter.serving_amount === riceBefore.serving_amount, `rice serving amount changed from ${riceBefore.serving_amount} to ${riceAfter.serving_amount}`);
+assert(riceAfter.calories === riceBefore.calories, `rice calories changed from ${riceBefore.calories} to ${riceAfter.calories}`);
+await call("health-draft", tokenA, { action: "discard", draft_id: riceDraft.id });
 
 const foreignRead = await call("health-draft", tokenB, {
   action: "read",

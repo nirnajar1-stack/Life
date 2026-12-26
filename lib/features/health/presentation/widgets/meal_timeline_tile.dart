@@ -38,7 +38,7 @@ class MealTimelineTile extends StatelessWidget {
                 const SizedBox(height: 2),
                 Text(
                   healthLtr(
-                    '${healthKcal(meal.totalCalories)} kcal · ${healthGrams(meal.totalProteinG)}g חלבון · ${healthMealTypeLabel(meal.mealType)}',
+                    '${healthKcalLabel(meal.totalCalories)} · ${healthGrams(meal.totalProteinG)}g חלבון · ${healthMealTypeLabel(meal.mealType)}',
                   ),
                   style: const TextStyle(color: AppColors.muted),
                 ),
