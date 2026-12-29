@@ -1,5 +1,7 @@
-import { fillUnresolvedItems } from "../_shared/health_gemini_fill.ts";
-import { readGeminiConfig } from "../_shared/health_gemini.ts";
+import { answer, parseAgentIntent } from "../_shared/health_agent.ts";
+import { applyCorrection as correctDraft, loadAgentData, runAgent } from "../_shared/health_agent_run.ts";
+import { downloadTelegramMedia, readMedia, telegramMedia } from "../_shared/health_media.ts";
+import { type Channel, draftFromPhoto, draftFromText, transcribe } from "../_shared/health_service.ts";
 import { resolveMealType } from "../_shared/health_meal_type.ts";
 import {
   bodyHasUserId,
@@ -10,13 +12,10 @@ import {
 } from "../_shared/health_http.ts";
 import {
   resolveHealthText,
-  type ResolvedItem,
   type ResolverCatalog,
 } from "../_shared/health_resolver.ts";
 import {
   blockLabel,
-  correctionKind,
-  correctionTarget,
   extractMealContext,
   formatDraftMessage,
   helpText,
@@ -106,6 +105,7 @@ Deno.serve(localPort ? { port: localPort } : {}, async (req) => {
       message,
       callback,
       messageId,
+      media: body.update ? asRecord(body.media) : null,
     });
     await callHealthRpc(admin, "health_finish_telegram_update", {
       p_bot_id: botId,
@@ -139,6 +139,7 @@ async function handleUpdate(input: {
   message: Record<string, unknown> | null;
   callback: Record<string, unknown> | null;
   messageId: string | null;
+  media: Record<string, unknown> | null;
 }): Promise<Reply | null> {
   const { admin, botId, chatId, telegramUserId } = input;
   if (!chatId || !telegramUserId) return null;
@@ -150,12 +151,13 @@ async function handleUpdate(input: {
     return await handleCallback(input);
   }
 
-  const text = typeof input.message?.text === "string" ? input.message.text.trim() : "";
-  if (!text) {
-    return { chat_id: chatId, text: "אפשר לשלוח טקסט בלבד. תמונות עדיין לא נתמכות." };
+  let text = typeof input.message?.text === "string" ? input.message.text.trim() : "";
+  const file = text ? null : telegramMedia(input.message);
+  if (!text && !file) {
+    return { chat_id: chatId, text: "אפשר לשלוח טקסט, הקלטה קולית או תמונה של ארוחה." };
   }
 
-  const intent = parseTelegramIntent(text);
+  let intent = parseTelegramIntent(text);
   if (intent.kind === "link") {
     const consumed = await callHealthRpc<Record<string, unknown>>(admin, "health_consume_telegram_link", {
       p_code: intent.code,
@@ -191,6 +193,50 @@ async function handleUpdate(input: {
   }
 
   const userId = String(link.user_id);
+  const ch: Channel = {
+    admin,
+    userId,
+    source: "telegram_text",
+    telegram: { botId, chatId, messageId: input.messageId },
+  };
+
+  if (file) {
+    const token = Deno.env.get("HEALTH_TELEGRAM_BOT_TOKEN") ?? "";
+    if (!input.media && !token) {
+      return { chat_id: chatId, text: "קליטת הקלטות ותמונות עדיין לא הוגדרה. אפשר לכתוב מה אכלת." };
+    }
+    try {
+      const media = input.media ? readMedia(input.media, file.kind) : await downloadTelegramMedia(token, file);
+      if (file.kind === "image") {
+        const caption = typeof input.message?.caption === "string" ? input.message.caption.trim() : "";
+        const context = extractMealContext(caption);
+        const draft = await draftFromPhoto(ch, { media, hint: context.foodText, eatenAt: context.eatenAt });
+        return await draftReply(admin, userId, botId, telegramUserId, chatId, draft);
+      }
+      text = await transcribe(ch, media);
+      intent = parseTelegramIntent(text);
+      if (intent.kind === "link") return { chat_id: chatId, text: helpText() };
+    } catch (error) {
+      return { chat_id: chatId, text: mediaError(error) };
+    }
+  }
+
+  if (intent.kind === "meal" || intent.kind === "correct") {
+    const asked = parseAgentIntent(text);
+    const forAgent = asked.kind !== "log" && asked.kind !== "correct" &&
+      (asked.kind !== "unknown" || text.endsWith("?"));
+    if (forAgent) {
+      const open = await openTelegramDrafts(admin, userId, botId, chatId);
+      const result = await runAgent(ch, text, {
+        intent: asked,
+        draftId: open.length ? String(open[open.length - 1].id) : null,
+      });
+      if (!result.draft) return { chat_id: chatId, text: result.reply };
+      const reply = await draftReply(admin, userId, botId, telegramUserId, chatId, result.draft);
+      return { ...reply, text: `${result.reply}\n${reply.text}` };
+    }
+  }
+
   if (intent.kind === "help") return { chat_id: chatId, text: helpText() };
   if (intent.kind === "today") return { chat_id: chatId, text: await daySummary(admin, userId) };
   if (intent.kind === "week") return { chat_id: chatId, text: await weekSummary(admin, userId) };
@@ -231,6 +277,9 @@ async function handleUpdate(input: {
       if (error instanceof Error && error.message === "correction_removed_all") {
         return { chat_id: chatId, text: "התיקון היה מוחק את כל הפריטים. הטיוטה נשארה כמו שהיא." };
       }
+      if (error instanceof Error && error.message === "correction_not_found") {
+        return { chat_id: chatId, text: "לא מצאתי את הפריט הזה בטיוטה." };
+      }
       throw error;
     }
   }
@@ -245,7 +294,8 @@ async function handleUpdate(input: {
     return await draftReply(admin, userId, botId, telegramUserId, chatId, existing);
   }
 
-  const draft = await createMealDraft(admin, userId, botId, chatId, input.messageId, text);
+  const context = extractMealContext(text);
+  const { draft } = await draftFromText(ch, { text: context.foodText || text, rawText: text, eatenAt: context.eatenAt });
   return await draftReply(admin, userId, botId, telegramUserId, chatId, draft);
 }
 
@@ -326,6 +376,9 @@ async function handleCallback(input: {
       if (error instanceof Error && error.message === "correction_removed_all") {
         return { ...base, text: "התיקון היה מוחק את כל הפריטים. הטיוטה נשארה כמו שהיא." };
       }
+      if (error instanceof Error && error.message === "correction_not_found") {
+        return { ...base, text: "לא מצאתי את הפריט הזה בטיוטה." };
+      }
       throw error;
     }
     const reply = await draftReply(
@@ -339,39 +392,6 @@ async function handleCallback(input: {
     return { ...reply, callback_query_id: callbackId };
   }
   return { ...base, text: "הפעולה לא הושלמה." };
-}
-
-async function createMealDraft(
-  admin: ReturnType<typeof serviceClient>,
-  userId: string,
-  botId: string,
-  chatId: string,
-  messageId: string | null,
-  rawText: string,
-): Promise<Draft> {
-  const context = extractMealContext(rawText);
-  const catalog = await callHealthRpc<ResolverCatalog>(admin, "health_load_catalog", { p_user_id: userId });
-  const resolved = resolveHealthText(context.foodText || rawText, catalog);
-  const filled = await fillItems(admin, userId, resolved.items, catalog);
-  const meal = resolveMealType({
-    packageMealType: resolved.packageMealType,
-    eatenAt: context.eatenAt,
-  });
-  return await callHealthRpc<Draft>(admin, "health_create_draft", {
-    p_user_id: userId,
-    p_name: resolved.name || context.foodText || rawText,
-    p_meal_type: meal.mealType,
-    p_meal_type_source: meal.mealTypeSource,
-    p_eaten_at: context.eatenAt.toISOString(),
-    p_raw_text: rawText,
-    p_matched_package_id: resolved.matchedPackageId,
-    p_confidence: resolved.confidence,
-    p_items: filled,
-    p_source: "telegram_text",
-    p_telegram_bot_id: botId,
-    p_telegram_chat_id: chatId,
-    p_telegram_message_id: messageId,
-  });
 }
 
 async function createPackageDraft(
@@ -410,70 +430,22 @@ async function createPackageDraft(
   });
 }
 
-async function fillItems(
-  admin: ReturnType<typeof serviceClient>,
-  userId: string,
-  items: ResolvedItem[],
-  catalog: ResolverCatalog,
-): Promise<unknown[]> {
-  const config = readGeminiConfig();
-  const filled = await fillUnresolvedItems(items, catalog, {
-    config,
-    reserve: async () => {
-      const reserved = await callHealthRpc<{ allowed?: boolean }>(admin, "health_reserve_ai_call", {
-        p_user_id: userId,
-        p_daily_limit: config.dailyLimit,
-        p_monthly_limit: config.monthlyLimit,
-      });
-      return reserved.allowed === true;
-    },
-  });
-  for (const call of filled.calls) {
-    await callHealthRpc(admin, "health_log_ai_call", {
-      p_user_id: userId,
-      p_model: call.model,
-      p_latency_ms: call.latencyMs,
-      p_prompt_tokens: call.promptTokens,
-      p_output_tokens: call.outputTokens,
-      p_status: call.ok ? "ok" : "error",
-      p_error_code: call.error,
-    });
-  }
-  return filled.items;
-}
-
 async function applyCorrection(
   admin: ReturnType<typeof serviceClient>,
   userId: string,
   draft: Draft,
   text: string,
 ): Promise<Draft> {
-  const items = Array.isArray(draft.items) ? [...draft.items as Array<Record<string, unknown>>] : [];
-  const kind = correctionKind(text);
-  let next = items;
-  if (kind === "half") {
-    next = items.map((item) => ({ ...item, quantity: Number(item.quantity ?? 1) * 0.5 }));
-  } else if (kind === "remove") {
-    const target = normalizeHealthText(correctionTarget(text));
-    next = items.filter((item) => !normalizeHealthText(String(item.name ?? "")).includes(target));
-    if (next.length === 0) throw new Error("correction_removed_all");
-  } else if (kind === "add") {
-    const catalog = await callHealthRpc<ResolverCatalog>(admin, "health_load_catalog", { p_user_id: userId });
-    const resolved = resolveHealthText(correctionTarget(text), catalog);
-    const filled = await fillItems(admin, userId, resolved.items, catalog);
-    next = [...items, ...filled as Array<Record<string, unknown>>];
-  }
-  return await callHealthRpc<Draft>(admin, "health_update_draft", {
-    p_user_id: userId,
-    p_draft_id: draft.id,
-    p_name: draft.name,
-    p_meal_type: null,
-    p_meal_type_source: null,
-    p_eaten_at: null,
-    p_matched_package_id: draft.matched_package_id ?? null,
-    p_confidence: draft.confidence ?? null,
-    p_items: next,
-  });
+  return await correctDraft({ admin, userId }, draft, text);
+}
+
+function mediaError(error: unknown): string {
+  const code = error instanceof Error ? error.message : "";
+  if (code === "no_food_found") return "לא זיהיתי מזון בתמונה. אפשר לכתוב מה אכלת.";
+  if (code === "no_speech") return "לא שמעתי דיבור ברור בהקלטה.";
+  if (code === "gemini_rate_limited") return "הגעת למגבלת הניתוח היומית. אפשר לכתוב מה אכלת.";
+  if (/^(gemini|media_|unsupported_media|invalid_media)/.test(code)) return "לא הצלחתי לנתח את הקובץ. אפשר לכתוב מה אכלת.";
+  throw error;
 }
 
 async function draftReply(
@@ -599,7 +571,7 @@ async function openTelegramDrafts(
     .select("id")
     .eq("user_id", userId)
     .eq("status", "open")
-    .eq("source", "telegram_text")
+    .in("source", ["telegram_text", "telegram_image"])
     .eq("telegram_bot_id", botId)
     .eq("telegram_chat_id", chatId)
     .order("created_at", { ascending: true });
@@ -655,46 +627,12 @@ async function findDraftByMessage(
   });
 }
 
-async function daySummary(
-  admin: ReturnType<typeof serviceClient>,
-  userId: string,
-): Promise<string> {
-  const day = jerusalemDay(new Date());
-  const { data, error } = await admin
-    .from("meal_logs")
-    .select("name, total_calories, total_protein_g")
-    .eq("user_id", userId)
-    .eq("eaten_on", day)
-    .order("eaten_at");
-  if (error) throw new Error(error.message);
-  const meals = data ?? [];
-  if (meals.length === 0) return "עדיין לא נשמרו ארוחות היום.";
-  const calories = meals.reduce((sum, meal) => sum + Number(meal.total_calories ?? 0), 0);
-  const protein = meals.reduce((sum, meal) => sum + Number(meal.total_protein_g ?? 0), 0);
-  return [
-    "היום:",
-    ...meals.map((meal) => `• ${meal.name}`),
-    `${Math.round(calories)} קק״ל, ${Math.round(protein)} ג׳ חלבון`,
-  ].join("\n");
+async function daySummary(admin: ReturnType<typeof serviceClient>, userId: string): Promise<string> {
+  return answer({ kind: "status", metric: null, offset: 0 }, await loadAgentData({ admin, userId }));
 }
 
-async function weekSummary(
-  admin: ReturnType<typeof serviceClient>,
-  userId: string,
-): Promise<string> {
-  const today = jerusalemDay(new Date());
-  const start = weekStart(today);
-  const { data, error } = await admin
-    .from("meal_logs")
-    .select("total_calories, total_protein_g")
-    .eq("user_id", userId)
-    .gte("eaten_on", start)
-    .lte("eaten_on", today);
-  if (error) throw new Error(error.message);
-  const meals = data ?? [];
-  const calories = meals.reduce((sum, meal) => sum + Number(meal.total_calories ?? 0), 0);
-  const protein = meals.reduce((sum, meal) => sum + Number(meal.total_protein_g ?? 0), 0);
-  return `השבוע מ־${start}: ${Math.round(calories)} קק״ל, ${Math.round(protein * 10) / 10} ג׳ חלבון, ${meals.length} ארוחות.`;
+async function weekSummary(admin: ReturnType<typeof serviceClient>, userId: string): Promise<string> {
+  return answer({ kind: "summary", days: 7, metric: null }, await loadAgentData({ admin, userId }));
 }
 
 async function packageList(
@@ -710,22 +648,6 @@ async function packageList(
   if (error) throw new Error(error.message);
   if (!data || data.length === 0) return "אין חבילות שמורות.";
   return ["חבילות שמורות:", ...data.map((row) => `• ${row.name}`)].join("\n");
-}
-
-function jerusalemDay(date: Date): string {
-  return new Intl.DateTimeFormat("en-CA", {
-    timeZone: "Asia/Jerusalem",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).format(date);
-}
-
-function weekStart(day: string): string {
-  const date = new Date(`${day}T12:00:00Z`);
-  const weekday = date.getUTCDay();
-  date.setUTCDate(date.getUTCDate() - weekday);
-  return date.toISOString().slice(0, 10);
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {

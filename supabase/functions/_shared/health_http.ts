@@ -69,7 +69,7 @@ export async function callHealthRpc<T>(
 
 export function mapPrivateError(message: string): { status: number; error: string } {
   if (message.includes("draft not found") || message.includes("food item not found") ||
-    message.includes("package not found") || message.includes("pattern not found")) {
+    message.includes("package not found") || message.includes("pattern not found") || message.includes("meal not found")) {
     return { status: 404, error: "not_found" };
   }
   if (message.includes("draft_not_open")) {

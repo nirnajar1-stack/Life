@@ -48,7 +48,7 @@ function catalogItemFromName(
   };
 }
 
-function geminiDraftItem(item: GeminiItem, sourceQuantity: number | null, sourceUnit: string | null): DraftItemPayload {
+export function geminiDraftItem(item: GeminiItem, sourceQuantity: number | null, sourceUnit: string | null): DraftItemPayload {
   const quantity = sourceQuantity && sourceQuantity > 0 ? sourceQuantity : item.quantity;
   const servingUnit = sourceUnit ?? item.serving_unit;
   const servingAmount = sourceUnit && sourceUnit !== item.serving_unit ? 1 : item.serving_amount;

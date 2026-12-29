@@ -9,7 +9,9 @@ import {
   serviceClient,
   verifyRequestUser,
 } from "../_shared/health_http.ts";
+import { createDraft, draftFromMeal, loadCatalog } from "../_shared/health_service.ts";
 import {
+  packageItems,
   reresolveDraftItems,
   type ResolverCatalog,
 } from "../_shared/health_resolver.ts";
@@ -41,6 +43,51 @@ Deno.serve(localPort ? { port: localPort } : {}, async (req) => {
   const admin = serviceClient();
 
   try {
+    const ch = { admin, userId: user.id };
+
+    if (action === "create") {
+      const mealType = typeof body.meal_type === "string" ? body.meal_type : null;
+      if (mealType != null && !isMealType(mealType)) return jsonResponse({ error: "invalid_meal_type" }, 400);
+      const eatenAt = typeof body.eaten_at === "string" && body.eaten_at ? new Date(body.eaten_at) : new Date();
+      if (Number.isNaN(eatenAt.getTime())) return jsonResponse({ error: "invalid_eaten_at" }, 400);
+      if (typeof body.package_id === "string") {
+        const mealPackage = (await loadCatalog(ch)).packages.find((p) => p.id === body.package_id && !p.archived);
+        if (!mealPackage) return jsonResponse({ error: "not_found" }, 404);
+        return jsonResponse({
+          draft: await createDraft(ch, {
+            name: mealPackage.name,
+            items: packageItems(mealPackage, "package_exact"),
+            eatenAt,
+            mealType,
+            packageMealType: mealPackage.meal_type,
+            packageId: mealPackage.id,
+            confidence: 1,
+            source: "package",
+          }),
+        });
+      }
+      const items = Array.isArray(body.items) ? body.items.slice(0, 40) as Record<string, unknown>[] : [];
+      if (items.length === 0) return jsonResponse({ error: "items_required" }, 400);
+      const name = (typeof body.name === "string" && body.name.trim()) ||
+        items.map((item) => String(item.name ?? "")).filter(Boolean).join(", ") || "ארוחה";
+      return jsonResponse({ draft: await createDraft(ch, { name, items, eatenAt, mealType }) });
+    }
+
+    if (action === "from_meal" || action === "delete_meal") {
+      const mealId = typeof body.meal_log_id === "string" ? body.meal_log_id : "";
+      if (!mealId) return jsonResponse({ error: "meal_log_id_required" }, 400);
+      if (action === "delete_meal") {
+        return jsonResponse(await callHealthRpc(admin, "health_delete_meal", {
+          p_user_id: user.id,
+          p_meal_log_id: mealId,
+        }));
+      }
+      const mode = body.mode === "edit" ? "edit" : "duplicate";
+      const eatenAt = typeof body.eaten_at === "string" && body.eaten_at ? new Date(body.eaten_at) : undefined;
+      if (eatenAt && Number.isNaN(eatenAt.getTime())) return jsonResponse({ error: "invalid_eaten_at" }, 400);
+      return jsonResponse({ draft: await draftFromMeal(ch, mealId, mode, eatenAt) });
+    }
+
     if (action === "read") {
       const draftId = typeof body.draft_id === "string" ? body.draft_id : "";
       if (!draftId) return jsonResponse({ error: "draft_id_required" }, 400);
@@ -159,6 +206,20 @@ Deno.serve(localPort ? { port: localPort } : {}, async (req) => {
           values_verified: valuesVerified,
           estimated: !valuesVerified,
           manual_edit: row.manual_edit === true,
+        });
+        continue;
+      }
+
+      // A linked item that was edited by hand keeps its own values on later saves.
+      if (row.manual_edit !== true && source === "manual" && previous?.nutrition_source === "manual" &&
+        previous.food_item_id === foodId && previous.base_calories != null) {
+        prepared.push({
+          ...previous,
+          quantity: row.quantity ?? previous.quantity,
+          serving_amount: row.serving_amount ?? previous.serving_amount,
+          serving_unit: row.serving_unit ?? previous.serving_unit,
+          values_verified: valuesVerified,
+          estimated: !valuesVerified,
         });
         continue;
       }

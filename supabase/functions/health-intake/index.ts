@@ -1,16 +1,16 @@
-import { resolveMealType, isMealType } from "../_shared/health_meal_type.ts";
-import { fillUnresolvedItems } from "../_shared/health_gemini_fill.ts";
-import { readGeminiConfig } from "../_shared/health_gemini.ts";
+import { type Intent } from "../_shared/health_agent.ts";
+import { runAgent } from "../_shared/health_agent_run.ts";
+import { isMealType } from "../_shared/health_meal_type.ts";
 import {
   bodyHasUserId,
-  callHealthRpc,
   corsHeaders,
   jsonResponse,
   readJson,
   serviceClient,
   verifyRequestUser,
 } from "../_shared/health_http.ts";
-import { resolveHealthText, type ResolverCatalog } from "../_shared/health_resolver.ts";
+import { productFromLabel, readMedia } from "../_shared/health_media.ts";
+import { aiAvailable, type Channel, draftFromPhoto, draftFromText, findProduct, readImage } from "../_shared/health_service.ts";
 
 const localPort = Number(Deno.env.get("HEALTH_FUNCTION_PORT") ?? "");
 
@@ -35,9 +35,6 @@ Deno.serve(localPort ? { port: localPort } : {}, async (req) => {
     return jsonResponse({ error: "user_id_not_allowed" }, 400);
   }
 
-  const rawText = typeof body.raw_text === "string" ? body.raw_text.trim() : "";
-  if (!rawText) return jsonResponse({ error: "empty_text" }, 400);
-
   const mealType = typeof body.meal_type === "string" ? body.meal_type : null;
   if (mealType != null && !isMealType(mealType)) {
     return jsonResponse({ error: "invalid_meal_type" }, 400);
@@ -50,54 +47,48 @@ Deno.serve(localPort ? { port: localPort } : {}, async (req) => {
     return jsonResponse({ error: "invalid_eaten_at" }, 400);
   }
 
+  const action = typeof body.action === "string" ? body.action : "text";
+
   try {
-    const admin = serviceClient();
-    const catalog = await callHealthRpc<ResolverCatalog>(admin, "health_load_catalog", {
-      p_user_id: user.id,
-    });
-    const resolved = resolveHealthText(rawText, catalog);
-    const config = readGeminiConfig();
-    const filled = await fillUnresolvedItems(resolved.items, catalog, {
-      config,
-      reserve: async () => {
-        const reserved = await callHealthRpc<{ allowed?: boolean }>(admin, "health_reserve_ai_call", {
-          p_user_id: user.id,
-          p_daily_limit: config.dailyLimit,
-          p_monthly_limit: config.monthlyLimit,
+    const ch: Channel = { admin: serviceClient(), userId: user.id };
+    switch (action) {
+      case "capabilities":
+        return jsonResponse({ ai: aiAvailable(), barcode: true });
+      case "photo":
+        return jsonResponse({
+          draft: await draftFromPhoto(ch, {
+            media: readMedia(body.media, "image"),
+            hint: typeof body.hint === "string" ? body.hint.trim() : "",
+            eatenAt,
+            mealType,
+          }),
         });
-        return reserved.allowed === true;
-      },
-    });
-
-    for (const call of filled.calls) {
-      await callHealthRpc(admin, "health_log_ai_call", {
-        p_user_id: user.id,
-        p_model: call.model,
-        p_latency_ms: call.latencyMs,
-        p_prompt_tokens: call.promptTokens,
-        p_output_tokens: call.outputTokens,
-        p_status: call.ok ? "ok" : "error",
-        p_error_code: call.error,
-      });
+      case "label": {
+        const [item] = await readImage(ch, "label", readMedia(body.media, "image"));
+        return jsonResponse({ product: productFromLabel(item) });
+      }
+      case "barcode": {
+        const product = await findProduct(ch, typeof body.barcode === "string" ? body.barcode.trim() : "");
+        return product ? jsonResponse({ product }) : jsonResponse({ error: "product_not_found" }, 404);
+      }
+      case "agent": {
+        const message = typeof body.message === "string" ? body.message.trim().slice(0, 500) : "";
+        if (!message) return jsonResponse({ error: "empty_text" }, 400);
+        const previous = body.previous && typeof body.previous === "object" ? body.previous as Intent : null;
+        return jsonResponse(await runAgent(
+          { ...ch, source: "agent" },
+          message,
+          { draftId: typeof body.draft_id === "string" ? body.draft_id : null, previous },
+        ));
+      }
+      case "text": {
+        const rawText = typeof body.raw_text === "string" ? body.raw_text.trim() : "";
+        if (!rawText) return jsonResponse({ error: "empty_text" }, 400);
+        return jsonResponse(await draftFromText(ch, { text: rawText, eatenAt, mealType }));
+      }
+      default:
+        return jsonResponse({ error: "invalid_action" }, 400);
     }
-
-    const meal = resolveMealType({
-      userMealType: mealType,
-      packageMealType: resolved.packageMealType,
-      eatenAt,
-    });
-    const draft = await callHealthRpc(admin, "health_create_draft", {
-      p_user_id: user.id,
-      p_name: resolved.name,
-      p_meal_type: meal.mealType,
-      p_meal_type_source: meal.mealTypeSource,
-      p_eaten_at: eatenAt.toISOString(),
-      p_raw_text: rawText,
-      p_matched_package_id: resolved.matchedPackageId,
-      p_confidence: resolved.confidence,
-      p_items: filled.items,
-    });
-    return jsonResponse({ draft, gemini: filled.gemini });
   } catch (error) {
     const message = error instanceof Error ? error.message : "intake_failed";
     return jsonResponse({ error: message }, 400);

@@ -108,7 +108,7 @@ function jerusalemParts(date: Date): { year: number; month: number; day: number;
   };
 }
 
-function jerusalemDate(year: number, month: number, day: number, hour: number, minute: number): Date {
+export function jerusalemDate(year: number, month: number, day: number, hour: number, minute: number): Date {
   const guess = new Date(Date.UTC(year, month - 1, day, hour - 2, minute));
   const parts = jerusalemParts(guess);
   const wanted = Date.UTC(year, month - 1, day, hour, minute);
@@ -230,6 +230,8 @@ export function helpText(): string {
     "אפשר לכתוב ארוחה, למשל: אכלתי בננה.",
     "אפשר לתקן: תוסיף עוד בננה. בעצם אכלתי חצי מנה.",
     "השמירה קורית רק אחרי אישור.",
+    "אפשר לשלוח הקלטה קולית או תמונה של ארוחה.",
+    "אפשר לשאול: איך אני ביחס ליעד החלבון? תוסיף את אותה ארוחת בוקר כמו אתמול.",
     "/today סיכום יומי",
     "/week סיכום השבוע",
     "/packages חבילות שמורות",
