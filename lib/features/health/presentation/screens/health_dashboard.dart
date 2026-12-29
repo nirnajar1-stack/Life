@@ -27,7 +27,7 @@ class DaySwitcher extends StatelessWidget {
   final VoidCallback? onNext, onPick;
   @override
   Widget build(BuildContext context) => Row(children: [
-        IconButton(tooltip: 'הקודם', onPressed: onPrev, icon: const Icon(Icons.chevron_left)),
+        IconButton(tooltip: 'אחורה בזמן', onPressed: onPrev, icon: const Icon(Icons.chevron_left)),
         Expanded(
           child: TextButton(
             onPressed: onPick,
@@ -35,7 +35,7 @@ class DaySwitcher extends StatelessWidget {
             child: Text(title, style: hTitle, textAlign: TextAlign.center),
           ),
         ),
-        IconButton(tooltip: 'הבא', onPressed: onNext, icon: const Icon(Icons.chevron_right)),
+        IconButton(tooltip: 'קדימה בזמן', onPressed: onNext, icon: const Icon(Icons.chevron_right)),
       ]);
 }
 

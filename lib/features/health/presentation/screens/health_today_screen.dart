@@ -154,7 +154,7 @@ class _ShellState extends ConsumerState<_Shell> {
           ? content
           : Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               SizedBox(
-                width: 220,
+                width: 240,
                 child: Padding(
                   padding: const EdgeInsets.all(12),
                   child: HGap(gap: 4, children: [

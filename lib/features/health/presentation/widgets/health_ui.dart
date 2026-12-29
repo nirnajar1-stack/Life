@@ -119,7 +119,7 @@ class HCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Material(
+    return Semantics(container: true, child: Material(
       color: color ?? AppColors.card,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(AppRadii.md),
@@ -137,7 +137,7 @@ class HCard extends StatelessWidget {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Row(children: [
-                      Expanded(child: Semantics(header: true, child: Text(title!, style: hTitle))),
+                      Expanded(child: Semantics(container: true, header: true, child: Text(title!, style: hTitle))),
                       if (trailing != null) trailing!,
                     ]),
                     const SizedBox(height: 10),
@@ -146,7 +146,7 @@ class HCard extends StatelessWidget {
                 ),
         ),
       ),
-    );
+    ));
   }
 }
 

@@ -105,7 +105,7 @@ class _HealthAgentScreenState extends ConsumerState<HealthAgentScreen> {
                   borderRadius: BorderRadius.circular(14),
                 ),
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-                  SelectableText(m.text, style: TextStyle(color: m.mine ? Colors.white : AppColors.ink, height: 1.45)),
+                  Text(m.text, style: TextStyle(color: m.mine ? Colors.white : AppColors.ink, height: 1.45)),
                   if (m.draft != null) ...[
                     const Divider(height: 20),
                     Text('${m.draft!.name} · ${healthOptionalKcal(draftTotal(m.draft!.items, Metric.calories))}', style: hBold),

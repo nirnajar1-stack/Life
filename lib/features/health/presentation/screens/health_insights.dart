@@ -149,7 +149,7 @@ class _HealthInsightsState extends ConsumerState<HealthInsights> {
             Text(
               prev == null || prev == 0
                   ? 'אין נתונים להשוואה מ-$len הימים הקודמים.'
-                  : '${avg >= prev ? '+' : '−'}${_pct(((avg - prev) / prev).abs())} לעומת $len הימים הקודמים (${a.previousLogged} ימי תיעוד)',
+                  : '${avg >= prev ? 'עלייה' : 'ירידה'} של ${_pct(((avg - prev) / prev).abs())} לעומת $len הימים הקודמים (${a.previousLogged} ימי תיעוד)',
               style: hMuted,
             ),
             const Divider(),

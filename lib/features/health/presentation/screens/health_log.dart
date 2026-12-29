@@ -357,7 +357,7 @@ class _HealthLogState extends ConsumerState<HealthLog> {
     return HColumns(
       main: [input, grid],
       side: [when, if (hasDrafts) const DraftsCard(), if (frequent != null) frequent],
-      mobile: [input, grid, when, if (hasDrafts) const DraftsCard(), if (frequent != null) frequent],
+      mobile: [if (_day != healthTodayIso() || widget.mealType != null) when, input, grid, if (_day == healthTodayIso() && widget.mealType == null) when, if (hasDrafts) const DraftsCard(), if (frequent != null) frequent],
     );
   }
 }

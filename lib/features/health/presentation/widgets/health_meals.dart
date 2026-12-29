@@ -110,7 +110,7 @@ class MealGroups extends StatelessWidget {
           Expanded(
               child: Text(healthMealTypeLabel(type),
                   style: const TextStyle(fontWeight: FontWeight.w700, color: HealthColors.green))),
-          if (group.isNotEmpty) Text(healthKcalLabel(total), style: hMuted),
+          if (group.length > 1) Text(healthKcalLabel(total), style: hMuted),
           if (onAdd != null)
             IconButton(
                 tooltip: 'הוספה לארוחת ${healthMealTypeLabel(type)}',
