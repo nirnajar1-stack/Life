@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../domain/providers/health_providers.dart';
+import '../health_format.dart';
 import '../screens/meal_draft_review_screen.dart';
 
 class HealthFreeTextBar extends ConsumerStatefulWidget {
@@ -46,32 +47,15 @@ class _HealthFreeTextBarState extends ConsumerState<HealthFreeTextBar> {
         return;
       }
       _controller.clear();
-      await Navigator.of(context).push(
-        MaterialPageRoute(
-          builder: (_) => MealDraftReviewScreen(
-            draft: intake.draft,
-            geminiNotice: _geminiNotice(intake.geminiError),
-          ),
-        ),
-      );
-      await ref.read(healthActionsProvider).reloadHealth();
+      await openReview(context, ref, intake.draft, notice: geminiNotice(intake.geminiError));
     } catch (error) {
       if (!mounted || _cancelled) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('פענוח הטקסט נכשל: $error')),
+        SnackBar(content: Text(healthError(error))),
       );
     } finally {
       if (mounted) setState(() => _busy = false);
     }
-  }
-
-  String? _geminiNotice(String? error) {
-    if (error == null) return null;
-    return switch (error) {
-      'gemini_disabled' => 'השלמת מזונות חדשים כבויה. אפשר להשלים ידנית.',
-      'gemini_rate_limited' => 'הגעת למגבלת הניתוח. אפשר להשלים ידנית.',
-      _ => 'לא הצלחנו להעריך את המזון החסר. אפשר להשלים ידנית.',
-    };
   }
 
   @override

@@ -39,8 +39,8 @@ List<QuickAddItem> rankQuickAddItems({
         isFavorite: food.isFavorite,
         usageCount: food.usageCount,
         lastUsedAt: food.lastUsedAt,
-        calories: food.calories,
-        proteinG: food.proteinG,
+        calories: food.calories * food.usualAmount / food.servingAmount,
+        proteinG: food.proteinG * food.usualAmount / food.servingAmount,
       ),
     for (final mealPackage in packages.where((item) => !item.archived))
       QuickAddItem(

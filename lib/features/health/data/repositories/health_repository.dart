@@ -1,7 +1,11 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../domain/health_day.dart';
 import '../models/food_item_model.dart';
+import '../models/health_extras.dart';
 import '../models/health_today_summary.dart';
 import '../models/meal_draft_model.dart';
 import '../models/meal_log_model.dart';
@@ -56,7 +60,7 @@ class HealthRepository {
 
   Future<List<FoodItem>> fetchFoods({bool includeArchived = false}) async {
     _requireSession();
-    var query = _client.from('food_items').select();
+    var query = _client.from('food_items').select('*, food_item_conversions(*)');
     if (!includeArchived) query = query.eq('archived', false);
     final rows = await query.order('name');
     return (rows as List)
@@ -95,20 +99,158 @@ class HealthRepository {
     ];
   }
 
-  Future<void> quickAddFood(String foodItemId) async {
-    _requireSession();
-    await _client.rpc(
-      'health_quick_add_food',
-      params: {'p_food_item_id': foodItemId, 'p_quantity': 1},
-    );
+  /// Returns the id of the created meal.
+  Future<String> quickAddFood(String foodItemId,
+      {double quantity = 1, DateTime? eatenAt, String? mealType}) {
+    return _quickAdd('health_quick_add_food',
+        {'p_food_item_id': foodItemId, 'p_quantity': quantity}, eatenAt, mealType);
   }
 
-  Future<void> quickAddPackage(String packageId) async {
+  Future<String> quickAddPackage(String packageId, {DateTime? eatenAt, String? mealType}) {
+    return _quickAdd('health_quick_add_package', {'p_package_id': packageId}, eatenAt, mealType);
+  }
+
+  Future<String> _quickAdd(String fn, Map<String, dynamic> params, DateTime? eatenAt,
+      String? mealType) async {
     _requireSession();
-    await _client.rpc(
-      'health_quick_add_package',
-      params: {'p_package_id': packageId},
-    );
+    final result = await _client.rpc(fn, params: {
+      ...params,
+      if (eatenAt != null) 'p_eaten_at': eatenAt.toUtc().toIso8601String(),
+      if (mealType != null) 'p_meal_type': mealType,
+    });
+    return ((result as Map)['meal_log'] as Map)['id'] as String;
+  }
+
+  /// Meals with their items between two dates, inclusive.
+  Future<List<MealLog>> fetchMeals(String from, String to) async {
+    _requireSession();
+    const page = 500;
+    final meals = <MealLog>[];
+    for (var start = 0;; start += page) {
+      final rows = await _client
+          .from('meal_logs')
+          .select('*, meal_log_items(*)')
+          .gte('eaten_on', from)
+          .lte('eaten_on', to)
+          .order('eaten_at', ascending: true)
+          .order('id')
+          .range(start, start + page - 1);
+      meals.addAll(rows.map(MealLog.fromJson));
+      if (rows.length < page) return meals;
+    }
+  }
+
+  Future<List<NutritionTarget>> fetchTargets() async {
+    _requireSession();
+    final rows = await _client
+        .from('nutrition_targets')
+        .select()
+        .order('effective_from', ascending: false);
+    return rows.map(NutritionTarget.fromJson).toList();
+  }
+
+  Future<HealthPreferences> fetchPreferences() async {
+    _requireSession();
+    final row = await _client.from('health_preferences').select().maybeSingle();
+    return row == null ? const HealthPreferences() : HealthPreferences.fromJson(row);
+  }
+
+  Future<void> savePreferences(HealthPreferences prefs) async {
+    _requireSession();
+    await _client.from('health_preferences').upsert(
+        {'user_id': _client.auth.currentUser!.id, ...prefs.toJson()});
+  }
+
+  Future<void> setFoodFavorite(String id, bool favorite) async {
+    _requireSession();
+    await _client.from('food_items').update({'is_favorite': favorite}).eq('id', id);
+  }
+
+  Future<void> saveConversions(String foodId, List<FoodConversion> conversions) async {
+    _requireSession();
+    await _client.from('food_item_conversions').delete().eq('food_item_id', foodId);
+    if (conversions.isEmpty) return;
+    await _client.from('food_item_conversions').insert([
+      for (final c in conversions) {'food_item_id': foodId, ...c.toJson()},
+    ]);
+  }
+
+  Future<void> deleteMeal(String mealId) async {
+    _requireSession();
+    await _invoke('health-draft', {'action': 'delete_meal', 'meal_log_id': mealId});
+  }
+
+  Future<MealDraft> draftFromMeal(String mealId, {required bool edit, DateTime? eatenAt}) =>
+      _draftCall('health-draft', {
+        'action': 'from_meal',
+        'meal_log_id': mealId,
+        'mode': edit ? 'edit' : 'duplicate',
+        ..._when(eatenAt, null),
+      });
+
+  Future<MealDraft> createDraft({
+    String? name,
+    List<MealDraftItem> items = const [],
+    String? packageId,
+    DateTime? eatenAt,
+    String? mealType,
+  }) =>
+      _draftCall('health-draft', {
+        'action': 'create',
+        if (name != null) 'name': name,
+        if (packageId != null) 'package_id': packageId,
+        'items': [for (final i in items) i.toUpdateJson()],
+        ..._when(eatenAt, mealType),
+      });
+
+  Future<bool> fetchAiAvailable() async {
+    _requireSession();
+    final payload = await _invoke('health-intake', {'action': 'capabilities'});
+    return payload['ai'] == true;
+  }
+
+  Future<MealDraft> draftFromPhoto(Uint8List bytes, String mime,
+          {DateTime? eatenAt, String? mealType}) =>
+      _draftCall('health-intake', {
+        'action': 'photo',
+        'media': {'mime_type': mime, 'data': base64Encode(bytes)},
+        ..._when(eatenAt, mealType),
+      });
+
+  Future<ScannedProduct> scanLabel(Uint8List bytes, String mime) => _product({
+        'action': 'label',
+        'media': {'mime_type': mime, 'data': base64Encode(bytes)},
+      });
+
+  Future<ScannedProduct> lookupBarcode(String barcode) =>
+      _product({'action': 'barcode', 'barcode': barcode});
+
+  Future<AgentReply> askAgent(String message,
+      {String? draftId, Map<String, dynamic>? previous}) async {
+    _requireSession();
+    return AgentReply.fromJson(await _invoke('health-intake', {
+      'action': 'agent',
+      'message': message,
+      if (draftId != null) 'draft_id': draftId,
+      if (previous != null) 'previous': previous,
+    }));
+  }
+
+  Map<String, dynamic> _when(DateTime? eatenAt, String? mealType) => {
+        if (eatenAt != null) 'eaten_at': eatenAt.toUtc().toIso8601String(),
+        if (mealType != null) 'meal_type': mealType,
+      };
+
+  Future<MealDraft> _draftCall(String fn, Map<String, dynamic> body) async {
+    _requireSession();
+    final payload = await _invoke(fn, body);
+    return MealDraft.fromJson(Map<String, dynamic>.from(payload['draft'] as Map));
+  }
+
+  Future<ScannedProduct> _product(Map<String, dynamic> body) async {
+    _requireSession();
+    final payload = await _invoke('health-intake', body);
+    return ScannedProduct.fromJson(Map<String, dynamic>.from(payload['product'] as Map));
   }
 
   Future<FoodItem> saveFood(FoodItem food) async {
@@ -239,6 +381,8 @@ class HealthRepository {
               item.resolved && item.nutrientsComplete && !item.needsReview),
           'block_reason': draft.blockReason,
           'matched_package_id': draft.matchedPackageId,
+          'source': draft.source,
+          'replaces_meal_log_id': draft.replacesMealLogId,
           'items': items
               .where((item) => item['meal_draft_id'] == draft.id)
               .map((item) {
@@ -267,9 +411,11 @@ class HealthRepository {
     );
   }
 
-  Future<MealIntakeResult> intakeFreeText(String rawText) async {
+  Future<MealIntakeResult> intakeFreeText(String rawText,
+      {DateTime? eatenAt, String? mealType}) async {
     _requireSession();
-    final payload = await _invoke('health-intake', {'raw_text': rawText});
+    final payload = await _invoke(
+        'health-intake', {'raw_text': rawText, ..._when(eatenAt, mealType)});
     final gemini = payload['gemini'];
     final geminiError = gemini is Map && gemini['ok'] != true
         ? gemini['error']?.toString()

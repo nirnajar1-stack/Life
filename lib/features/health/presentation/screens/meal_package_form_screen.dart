@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../../core/theme/app_theme.dart';
+import '../widgets/health_ui.dart';
 import '../../data/models/food_item_model.dart';
 import '../../data/models/meal_package_model.dart';
 import '../../domain/providers/health_providers.dart';
@@ -129,12 +129,45 @@ class _MealPackageFormScreenState extends ConsumerState<MealPackageFormScreen> {
     }
   }
 
+  Future<void> _editAmount(int i) async {
+    final item = _items[i];
+    final c = TextEditingController(text: fieldText(item.quantity * item.servingAmount));
+    final amount = await hSheet<double>(
+      context,
+      'שינוי כמות',
+      (ctx) => HGap(children: [
+        HField(c, 'כמות', suffix: healthServingUnitLabel(item.servingUnit)),
+        FilledButton(onPressed: () => Navigator.pop(ctx, parseNumber(c.text)), child: const Text('עדכון')),
+      ]),
+    );
+    if (amount == null || amount <= 0 || !mounted) return;
+    setState(() => _items[i] = MealPackageItem(
+          foodItemId: item.foodItemId,
+          name: item.name,
+          brand: item.brand,
+          quantity: amount / item.servingAmount,
+          servingAmount: item.servingAmount,
+          servingUnit: item.servingUnit,
+          sortOrder: item.sortOrder,
+          baseServingAmount: item.baseServingAmount,
+          baseServingUnit: item.baseServingUnit,
+          baseCalories: item.baseCalories,
+          baseProteinG: item.baseProteinG,
+          baseCarbsG: item.baseCarbsG,
+          baseFatG: item.baseFatG,
+          baseFiberG: item.baseFiberG,
+          assumptions: item.assumptions,
+          estimatedWeightG: item.estimatedWeightG,
+          valuesVerified: item.valuesVerified,
+        ));
+  }
+
   void _addFood(FoodItem food) {
     setState(() {
       _items.add(
         MealPackageItem(
           foodItemId: food.id,
-          quantity: 1,
+          quantity: food.usualAmount / food.servingAmount,
           servingAmount: food.servingAmount,
           servingUnit: food.servingUnit,
           sortOrder: _items.length + 1,
@@ -149,20 +182,14 @@ class _MealPackageFormScreenState extends ConsumerState<MealPackageFormScreen> {
         ref.watch(healthFoodsProvider).valueOrNull ?? const <FoodItem>[];
     final foodsById = {for (final food in foods) food.id: food};
 
-    return Scaffold(
-      backgroundColor: AppColors.surface,
-      appBar: AppBar(
-        title: Text(widget.mealPackage == null ? 'חבילה חדשה' : 'עריכת חבילה'),
-      ),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
+    return HFormPage(
+      title: widget.mealPackage == null ? 'ארוחה קבועה חדשה' : 'עריכת ארוחה קבועה',
         children: [
           TextField(
             key: const Key('health-package-name'),
             controller: _name,
             decoration: const InputDecoration(labelText: 'שם'),
           ),
-          const SizedBox(height: 12),
           DropdownButtonFormField<String>(
             initialValue: _mealType,
             items: [
@@ -190,15 +217,16 @@ class _MealPackageFormScreenState extends ConsumerState<MealPackageFormScreen> {
                     _items[i].name ??
                     'מזון',
               ),
+              onTap: () => _editAmount(i),
               subtitle: Text(
-                '${_items[i].quantity} × ${_items[i].servingAmount} ${_items[i].servingUnit}',
+                '${healthAmount(_items[i].quantity * _items[i].servingAmount, _items[i].servingUnit)} · הקישו לשינוי',
               ),
               trailing: IconButton(
+                tooltip: 'הסרה',
                 onPressed: () => setState(() => _items.removeAt(i)),
                 icon: const Icon(Icons.close),
               ),
             ),
-          const SizedBox(height: 8),
           Wrap(
             spacing: 8,
             runSpacing: 8,
@@ -219,21 +247,18 @@ class _MealPackageFormScreenState extends ConsumerState<MealPackageFormScreen> {
               onChanged: (value) => setState(() => _createFoods = value ?? false),
             ),
           if (_error != null) ...[
-            const SizedBox(height: 8),
-            Text(_error!, style: const TextStyle(color: AppColors.danger)),
+            Text(_error!, style: const TextStyle(color: HealthColors.over)),
           ],
-          const SizedBox(height: 16),
           Semantics(
             identifier: 'health-package-save',
             button: true,
             child: FilledButton(
               key: const Key('health-package-save'),
               onPressed: _saving ? null : _save,
-              child: Text(_saving ? 'שומר...' : 'שמור חבילה'),
+              child: Text(_saving ? 'שומר...' : 'שמירה'),
             ),
           ),
         ],
-      ),
     );
   }
 }
