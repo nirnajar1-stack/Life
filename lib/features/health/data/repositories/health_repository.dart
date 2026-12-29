@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -102,23 +103,50 @@ class HealthRepository {
   /// Returns the id of the created meal.
   Future<String> quickAddFood(String foodItemId,
       {double quantity = 1, DateTime? eatenAt, String? mealType}) {
-    return _quickAdd('health_quick_add_food',
+    return _quickAdd('food',
         {'p_food_item_id': foodItemId, 'p_quantity': quantity}, eatenAt, mealType);
   }
 
   Future<String> quickAddPackage(String packageId, {DateTime? eatenAt, String? mealType}) {
-    return _quickAdd('health_quick_add_package', {'p_package_id': packageId}, eatenAt, mealType);
+    return _quickAdd('package', {'p_package_id': packageId}, eatenAt, mealType);
   }
 
-  Future<String> _quickAdd(String fn, Map<String, dynamic> params, DateTime? eatenAt,
+  Future<String> _quickAdd(String kind, Map<String, dynamic> params, DateTime? eatenAt,
       String? mealType) async {
     _requireSession();
-    final result = await _client.rpc(fn, params: {
+    final result = await _writeOnce(kind, {
       ...params,
       if (eatenAt != null) 'p_eaten_at': eatenAt.toUtc().toIso8601String(),
       if (mealType != null) 'p_meal_type': mealType,
     });
     return ((result as Map)['meal_log'] as Map)['id'] as String;
+  }
+
+  /// Request ids of writes whose outcome is unknown, so a retry cannot save twice.
+  final _unsettled = <String, String>{};
+
+  Future<dynamic> _writeOnce(String kind, Map<String, dynamic> args) async {
+    final key = jsonEncode([kind, args]);
+    final id = _unsettled[key] ??= _uuid();
+    try {
+      final result = await _client.rpc('health_write_once',
+          params: {'p_request_id': id, 'p_kind': kind, 'p_args': args});
+      _unsettled.remove(key);
+      return result;
+    } on PostgrestException {
+      _unsettled.remove(key);
+      rethrow;
+    }
+  }
+
+  static String _uuid() {
+    final rnd = Random.secure();
+    final b = List.generate(16, (_) => rnd.nextInt(256));
+    b[6] = (b[6] & 0x0f) | 0x40;
+    b[8] = (b[8] & 0x3f) | 0x80;
+    final h = b.map((x) => x.toRadixString(16).padLeft(2, '0')).join();
+    return '${h.substring(0, 8)}-${h.substring(8, 12)}-${h.substring(12, 16)}-'
+        '${h.substring(16, 20)}-${h.substring(20)}';
   }
 
   /// Meals with their items between two dates, inclusive.
@@ -134,6 +162,7 @@ class HealthRepository {
           .lte('eaten_on', to)
           .order('eaten_at', ascending: true)
           .order('id')
+          .order('created_at', ascending: true, referencedTable: 'meal_log_items')
           .range(start, start + page - 1);
       meals.addAll(rows.map(MealLog.fromJson));
       if (rows.length < page) return meals;
@@ -168,11 +197,10 @@ class HealthRepository {
 
   Future<void> saveConversions(String foodId, List<FoodConversion> conversions) async {
     _requireSession();
-    await _client.from('food_item_conversions').delete().eq('food_item_id', foodId);
-    if (conversions.isEmpty) return;
-    await _client.from('food_item_conversions').insert([
-      for (final c in conversions) {'food_item_id': foodId, ...c.toJson()},
-    ]);
+    await _client.rpc('health_replace_conversions', params: {
+      'p_food_id': foodId,
+      'p_conversions': [for (final c in conversions) c.toJson()],
+    });
   }
 
   Future<void> deleteMeal(String mealId) async {
@@ -272,9 +300,9 @@ class HealthRepository {
     return FoodItem.fromJson(Map<String, dynamic>.from(row));
   }
 
-  Future<void> archiveFood(String id) async {
+  Future<void> archiveFood(String id, {bool archived = true}) async {
     _requireSession();
-    await _client.from('food_items').update({'archived': true}).eq('id', id);
+    await _client.from('food_items').update({'archived': archived}).eq('id', id);
   }
 
   Future<void> verifyFood(String id) async {
@@ -292,9 +320,9 @@ class HealthRepository {
     bool createFoods = false,
   }) async {
     _requireSession();
-    final result = await _client.rpc(
-      'health_save_package',
-      params: {
+    final result = await _writeOnce(
+      'save_package',
+      {
         'p_name': name,
         'p_items': items.map((item) => item.toRpcJson()).toList(),
         'p_package_id': packageId,
@@ -310,9 +338,9 @@ class HealthRepository {
     return MealPackage.fromJson(packageJson);
   }
 
-  Future<void> archivePackage(String id) async {
+  Future<void> archivePackage(String id, {bool archived = true}) async {
     _requireSession();
-    await _client.from('meal_packages').update({'archived': true}).eq('id', id);
+    await _client.from('meal_packages').update({'archived': archived}).eq('id', id);
   }
 
   Future<NutritionTarget> saveTargetForToday({

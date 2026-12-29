@@ -21,8 +21,8 @@ class HealthColors {
   static Color of(Metric m) => switch (m) {
         Metric.calories => green,
         Metric.protein => const Color(0xFF2F6F8F),
-        Metric.fiber => const Color(0xFF5B8A3C),
-        Metric.carbs => const Color(0xFFC0842F),
+        Metric.fiber => const Color(0xFF4C7A30),
+        Metric.carbs => const Color(0xFFA86A1C),
         Metric.fat => const Color(0xFF9A5B6E),
       };
 }
@@ -77,7 +77,10 @@ ThemeData healthTheme(ThemeData base) {
       selectedColor: HealthColors.green,
       secondarySelectedColor: HealthColors.green,
     ),
+    textButtonTheme: TextButtonThemeData(style: TextButton.styleFrom(foregroundColor: HealthColors.green)),
     bottomSheetTheme: const BottomSheetThemeData(backgroundColor: AppColors.surface),
+    snackBarTheme: base.snackBarTheme.copyWith(
+        behavior: SnackBarBehavior.floating, backgroundColor: const Color(0xFF1F2A26), actionTextColor: const Color(0xFFBFE0CC)),
     segmentedButtonTheme: SegmentedButtonThemeData(
       style: SegmentedButton.styleFrom(
         selectedBackgroundColor: HealthColors.green,
@@ -96,9 +99,10 @@ class HealthTheme extends StatelessWidget {
       Theme(data: healthTheme(Theme.of(context)), child: child);
 }
 
-const hTitle = TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: AppColors.ink);
-const hBold = TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: AppColors.ink);
-const hMuted = TextStyle(fontSize: 13, color: HealthColors.muted);
+const hTitle = TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: AppColors.ink, height: 1.3);
+const hBold = TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: AppColors.ink, height: 1.3);
+const hMuted = TextStyle(fontSize: 13.5, color: HealthColors.muted, height: 1.35);
+const hNum = TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: AppColors.ink, fontFeatures: [FontFeature.tabularFigures()]);
 
 class HCard extends StatelessWidget {
   const HCard({
@@ -107,7 +111,7 @@ class HCard extends StatelessWidget {
     this.title,
     this.trailing,
     this.onTap,
-    this.padding = const EdgeInsets.all(14),
+    this.padding = const EdgeInsets.all(16),
     this.color,
   });
   final Widget child;
@@ -136,11 +140,14 @@ class HCard extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Row(children: [
-                      Expanded(child: Semantics(container: true, header: true, child: Text(title!, style: hTitle))),
-                      if (trailing != null) trailing!,
-                    ]),
-                    const SizedBox(height: 10),
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(minHeight: 32),
+                      child: Row(children: [
+                        Expanded(child: Semantics(container: true, header: true, child: Text(title!, style: hTitle))),
+                        if (trailing != null) trailing!,
+                      ]),
+                    ),
+                    const SizedBox(height: 8),
                     child,
                   ],
                 ),
@@ -169,8 +176,9 @@ class HGap extends StatelessWidget {
 
 /// One column on phones, two on desktop.
 class HColumns extends StatelessWidget {
-  const HColumns({super.key, required this.main, required this.side, this.mobile, this.flex = 3});
+  const HColumns({super.key, required this.main, required this.side, this.mobile, this.flex = 3, this.bottom = 32});
   final List<Widget> main, side;
+  final double bottom;
   final List<Widget>? mobile;
   final int flex;
 
@@ -178,7 +186,7 @@ class HColumns extends StatelessWidget {
   Widget build(BuildContext context) => LayoutBuilder(builder: (context, c) {
         final wide = c.maxWidth >= 820;
         return SingleChildScrollView(
-          padding: EdgeInsets.fromLTRB(wide ? 24 : 14, 8, wide ? 24 : 14, 32),
+          padding: EdgeInsets.fromLTRB(wide ? 24 : 14, 8, wide ? 24 : 14, bottom),
           child: Center(
             child: ConstrainedBox(
               constraints: BoxConstraints(maxWidth: wide ? 1200 : 640),
@@ -262,6 +270,67 @@ class HChips extends StatelessWidget {
   final List<Widget> children;
   @override
   Widget build(BuildContext context) => Wrap(spacing: 6, runSpacing: 6, children: children);
+}
+
+/// Filters on one scrolling line on phones, wrapped on desktop.
+class HChipRow extends StatelessWidget {
+  const HChipRow(this.children, {super.key});
+  final List<Widget> children;
+  @override
+  Widget build(BuildContext context) => MediaQuery.sizeOf(context).width >= 900
+      ? HChips(children)
+      : SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(children: [
+            for (final c in children) Padding(padding: const EdgeInsetsDirectional.only(end: 6), child: c),
+          ]),
+        );
+}
+
+/// Rounded tinted icon that leads a list row.
+class HIcon extends StatelessWidget {
+  const HIcon(this.icon, {super.key, this.color = HealthColors.green, this.bg = HealthColors.mint});
+  final IconData icon;
+  final Color color, bg;
+  @override
+  Widget build(BuildContext context) => Container(
+        width: 40,
+        height: 40,
+        decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(12)),
+        child: Icon(icon, size: 20, color: color),
+      );
+}
+
+/// Primary action pinned within thumb reach.
+class HBottomBar extends StatelessWidget {
+  const HBottomBar({super.key, required this.child, this.error, this.inset = true});
+  final bool inset;
+  final Widget child;
+  final String? error;
+  @override
+  Widget build(BuildContext context) => Material(
+        color: AppColors.card,
+        elevation: 8,
+        child: SafeArea(
+          child: Padding(
+            padding: EdgeInsets.fromLTRB(14, 10, 14, inset ? 10 + MediaQuery.viewInsetsOf(context).bottom : 10),
+            child: Center(
+              heightFactor: 1,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 640),
+                child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  if (error != null)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: Text(error!, textAlign: TextAlign.center, style: const TextStyle(color: HealthColors.over)),
+                    ),
+                  child,
+                ]),
+              ),
+            ),
+          ),
+        ),
+      );
 }
 
 class HBar extends StatelessWidget {
@@ -511,12 +580,15 @@ Future<String?> hPickDay(BuildContext context, String iso, {String? help}) async
 
 /// Scrollable form page with a readable width.
 class HFormPage extends StatelessWidget {
-  const HFormPage({super.key, required this.title, required this.children});
+  const HFormPage({super.key, required this.title, required this.children, this.action, this.error});
   final String title;
   final List<Widget> children;
+  final Widget? action;
+  final String? error;
   @override
   Widget build(BuildContext context) => Scaffold(
         appBar: AppBar(title: Text(title)),
+        bottomNavigationBar: action == null ? null : HBottomBar(error: error, child: action!),
         body: SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
           child: Center(

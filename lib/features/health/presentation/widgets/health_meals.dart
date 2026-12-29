@@ -14,33 +14,48 @@ import '../screens/meal_draft_review_screen.dart';
 import '../screens/meal_package_form_screen.dart';
 import 'health_ui.dart';
 
+var _opening = false;
+
 /// Creates or loads a draft and opens it for review.
-Future<bool> reviewFrom(BuildContext context, WidgetRef ref, Future<MealDraft> Function() load) async {
+/// [fresh] marks a draft made just for this visit.
+Future<bool> reviewFrom(BuildContext context, WidgetRef ref, Future<MealDraft> Function() load,
+    {bool fresh = true}) async {
+  if (_opening) return false;
+  _opening = true;
   final MealDraft draft;
   try {
     draft = await load();
   } catch (e) {
     if (context.mounted) hToast(context, healthError(e));
     return false;
+  } finally {
+    _opening = false;
   }
   if (!context.mounted) return false;
-  return openReview(context, ref, draft);
+  return openReview(context, ref, draft, fresh: fresh);
 }
 
 final _adding = <String>{};
 
 Future<void> quickAddWithUndo(BuildContext context, WidgetRef ref, QuickAddItem item,
-    {DateTime? at, String? mealType}) async {
-  if (!_adding.add(item.id)) return;
+        {DateTime? at, String? mealType}) =>
+    _addWithUndo(context, ref, item.id, item.name, (a) => a.quickAdd(item, eatenAt: at, mealType: mealType));
+
+Future<void> repeatWithUndo(BuildContext context, WidgetRef ref, MealLog meal, {DateTime? at}) =>
+    _addWithUndo(context, ref, meal.id, meal.name, (a) => a.repeatMeal(meal.id, eatenAt: at));
+
+Future<void> _addWithUndo(BuildContext context, WidgetRef ref, String key, String name,
+    Future<String> Function(HealthActions) add) async {
+  if (!_adding.add(key)) return;
   final actions = ref.read(healthActionsProvider);
   final messenger = ScaffoldMessenger.of(context);
   try {
-    final id = await actions.quickAdd(item, eatenAt: at, mealType: mealType);
-    showSavedToast(messenger, actions, id, '${item.name} נוסף ליומן');
+    final id = await add(actions);
+    showSavedToast(messenger, actions, id, '$name נוסף ליומן');
   } catch (e) {
     hToastOn(messenger, healthError(e));
   } finally {
-    _adding.remove(item.id);
+    _adding.remove(key);
   }
 }
 
@@ -66,7 +81,7 @@ class MealTile extends ConsumerWidget {
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text(meal.name, style: hBold, maxLines: 1, overflow: TextOverflow.ellipsis),
               Text(
-                names.isNotEmpty && names != meal.name && !showDate
+                names.isNotEmpty && names != meal.name && !meal.name.startsWith(meal.items.first.name) && !showDate
                     ? names
                     : 'חלבון ${healthG(meal.totalProteinG)} · סיבים ${healthG(meal.totalFiberG)}',
                 style: hMuted,
@@ -79,7 +94,7 @@ class MealTile extends ConsumerWidget {
           if (meal.hasEstimate)
             const Tooltip(message: 'כולל ערכים משוערים', child: Icon(Icons.auto_awesome, size: 14, color: HealthColors.amberInk)),
           const SizedBox(width: 4),
-          Text(healthKcalLabel(meal.totalCalories), style: const TextStyle(fontWeight: FontWeight.w600)),
+          Text(healthKcalLabel(meal.totalCalories), style: hNum),
         ]),
       ),
     );
@@ -88,38 +103,49 @@ class MealTile extends ConsumerWidget {
 
 /// A day's meals grouped by meal type.
 class MealGroups extends StatelessWidget {
-  const MealGroups(this.meals, {super.key, this.onAdd});
+  const MealGroups(this.meals, {super.key, this.onAdd, this.showEmpty = true});
   final List<MealLog> meals;
   final ValueChanged<String>? onAdd;
+  final bool showEmpty;
 
   @override
-  Widget build(BuildContext context) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        for (final type in mealOrder)
-          if (meals.any((m) => m.mealType == type) || (onAdd != null && type != 'other'))
-            _group(type, meals.where((m) => m.mealType == type).toList()),
-      ]);
+  Widget build(BuildContext context) {
+    final types = [
+      for (final type in mealOrder)
+        if (meals.any((m) => m.mealType == type) || (showEmpty && onAdd != null && type != 'other')) type,
+    ];
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      for (final type in types) ...[
+        if (type != types.first) const Divider(height: 12),
+        _group(type, meals.where((m) => m.mealType == type).toList()),
+      ],
+    ]);
+  }
 
   Widget _group(String type, List<MealLog> group) {
     final total = group.fold(0.0, (s, m) => s + m.totalCalories);
     return Padding(
-      padding: const EdgeInsets.only(bottom: 4),
+      padding: EdgeInsets.zero,
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Row(children: [
-          Icon(mealIcon(type), size: 18, color: HealthColors.green),
+        ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 36),
+          child: Row(children: [
+          Icon(mealIcon(type), size: 18, color: group.isEmpty ? HealthColors.muted : HealthColors.green),
           const SizedBox(width: 8),
           Expanded(
               child: Text(healthMealTypeLabel(type),
-                  style: const TextStyle(fontWeight: FontWeight.w700, color: HealthColors.green))),
+                  style: TextStyle(
+                      fontWeight: FontWeight.w700, color: group.isEmpty ? HealthColors.muted : HealthColors.green))),
           if (group.length > 1) Text(healthKcalLabel(total), style: hMuted),
           if (onAdd != null)
             IconButton(
                 tooltip: 'הוספה לארוחת ${healthMealTypeLabel(type)}',
-                visualDensity: VisualDensity.compact,
+                color: HealthColors.green,
                 onPressed: () => onAdd!(type),
                 icon: const Icon(Icons.add, size: 20)),
-        ]),
+          ]),
+        ),
         for (final m in group) MealTile(m),
-        const Divider(),
       ]),
     );
   }
@@ -136,7 +162,9 @@ class NutrientStrip extends StatelessWidget {
               FittedBox(
                   child: Text(healthNumber(m, n[m]),
                       style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: HealthColors.of(m)))),
-              Text(m.label, style: const TextStyle(fontSize: 12, color: HealthColors.muted)),
+              FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text('${m.label} (${healthUnit(m)})', style: const TextStyle(fontSize: 12, color: HealthColors.muted))),
             ]),
           ),
       ]);
@@ -169,9 +197,13 @@ Future<void> showMealDetails(BuildContext context, WidgetRef ref, MealLog meal) 
           ]),
         ]),
       Text('נרשם דרך: ${healthChannelLabel(meal.source)}', style: hMuted),
+      Row(children: [
+        Expanded(child: FilledButton.icon(onPressed: () => Navigator.pop(ctx, 'edit'), icon: const Icon(Icons.edit_outlined, size: 18), label: const Text('עריכה'))),
+        const SizedBox(width: 8),
+        Expanded(child: OutlinedButton.icon(onPressed: () => Navigator.pop(ctx, 'again'), icon: const Icon(Icons.replay, size: 18), label: const Text('שוב היום'))),
+      ]),
       Wrap(spacing: 8, runSpacing: 8, children: [
-        FilledButton.icon(onPressed: () => Navigator.pop(ctx, 'edit'), icon: const Icon(Icons.edit_outlined, size: 18), label: const Text('עריכה')),
-        OutlinedButton.icon(onPressed: () => Navigator.pop(ctx, 'copy'), icon: const Icon(Icons.copy_outlined, size: 18), label: const Text('שכפול')),
+        OutlinedButton.icon(onPressed: () => Navigator.pop(ctx, 'copy'), icon: const Icon(Icons.copy_outlined, size: 18), label: const Text('שכפול ליום אחר')),
         if (meal.items.isNotEmpty)
           OutlinedButton.icon(onPressed: () => Navigator.pop(ctx, 'package'), icon: const Icon(Icons.bookmark_add_outlined, size: 18), label: const Text('לארוחה קבועה')),
         TextButton.icon(
@@ -186,7 +218,11 @@ Future<void> showMealDetails(BuildContext context, WidgetRef ref, MealLog meal) 
   if (choice == null || !context.mounted) return;
   switch (choice) {
     case 'edit':
-      await reviewFrom(context, ref, () => actions.repo.draftFromMeal(meal.id, edit: true));
+      final pending = (ref.read(healthOpenDraftsProvider).valueOrNull ?? const <MealDraft>[])
+          .any((d) => d.replacesMealLogId == meal.id);
+      await reviewFrom(context, ref, () => actions.repo.draftFromMeal(meal.id, edit: true), fresh: !pending);
+    case 'again':
+      await repeatWithUndo(context, ref, meal);
     case 'copy':
       final day = await hPickDay(context, healthTodayIso(), help: 'לאיזה יום לשכפל?');
       if (day == null || !context.mounted) return;
@@ -233,22 +269,41 @@ Future<void> showMealDetails(BuildContext context, WidgetRef ref, MealLog meal) 
   }
 }
 
-class DraftsCard extends ConsumerWidget {
+class DraftsCard extends ConsumerStatefulWidget {
   const DraftsCard({super.key});
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<DraftsCard> createState() => _DraftsCardState();
+}
+
+class _DraftsCardState extends ConsumerState<DraftsCard> {
+  var _all = false;
+  @override
+  Widget build(BuildContext context) {
     final drafts = ref.watch(healthOpenDraftsProvider).valueOrNull ?? const <MealDraft>[];
     if (drafts.isEmpty) return const SizedBox.shrink();
     return HCard(
       color: HealthColors.amberBg,
       padding: const EdgeInsets.fromLTRB(12, 10, 12, 4),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Text(drafts.length == 1 ? 'טיוטה ממתינה לאישור' : '${drafts.length} טיוטות ממתינות לאישור',
-            style: const TextStyle(fontWeight: FontWeight.w700, color: HealthColors.amberInk)),
-        for (final d in drafts.take(5))
+        Row(children: [
+          Expanded(
+            child: Text(drafts.length == 1 ? 'טיוטה ממתינה לאישור' : '${drafts.length} טיוטות ממתינות לאישור',
+                style: const TextStyle(fontWeight: FontWeight.w700, color: HealthColors.amberInk)),
+          ),
+          if (drafts.length > 2)
+            InkWell(
+              onTap: () => setState(() => _all = !_all),
+              child: Padding(
+                padding: const EdgeInsets.all(6),
+                child: Text(_all ? 'הצגת פחות' : 'הצגת הכול',
+                    style: const TextStyle(color: HealthColors.amberInk, decoration: TextDecoration.underline)),
+              ),
+            ),
+        ]),
+        for (final d in _all ? drafts : drafts.take(2))
           InkWell(
             key: Key('health-open-draft-${d.id}'),
-            onTap: () => reviewFrom(context, ref, () => ref.read(healthActionsProvider).readDraft(d.id)),
+            onTap: () => reviewFrom(context, ref, () => ref.read(healthActionsProvider).readDraft(d.id), fresh: false),
             child: Padding(
               padding: const EdgeInsets.symmetric(vertical: 10),
               child: Row(children: [
@@ -258,7 +313,7 @@ class DraftsCard extends ConsumerWidget {
                 Expanded(
                     child: Text(d.isEdit ? 'עריכה: ${d.name}' : d.name,
                         maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: AppColors.ink))),
-                Text(healthShortDate(healthTodayIso(d.eatenAt)), style: hMuted),
+                Text('${d.source.startsWith('telegram') ? 'Telegram · ' : ''}${healthShortDate(healthTodayIso(d.eatenAt))}', style: hMuted),
                 const Icon(Icons.chevron_right, color: HealthColors.amberInk),
               ]),
             ),

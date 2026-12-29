@@ -17,7 +17,7 @@ import 'health_log.dart';
 enum HealthArea {
   today(HealthRoutes.today, 'היום', 'היום', Icons.donut_large_outlined),
   diary(HealthRoutes.diary, 'יומן', 'יומן תזונה', Icons.calendar_month_outlined),
-  log(HealthRoutes.log, 'תיעוד', 'תיעוד ארוחה', Icons.add_circle_outline),
+  log(HealthRoutes.log, 'תיעוד', 'תיעוד ארוחה', Icons.add_circle),
   insights(HealthRoutes.insights, 'תובנות', 'תובנות ואנליטיקה', Icons.insights_outlined),
   library(HealthRoutes.library, 'ספרייה', 'ספריית מזונות', Icons.menu_book_outlined);
 
@@ -53,7 +53,7 @@ class _Shell extends ConsumerStatefulWidget {
   ConsumerState<_Shell> createState() => _ShellState();
 }
 
-class _ShellState extends ConsumerState<_Shell> {
+class _ShellState extends ConsumerState<_Shell> with WidgetsBindingObserver {
   late var _area = widget.initial;
   var _day = healthTodayIso();
   String? _mealType;
@@ -69,6 +69,24 @@ class _ShellState extends ConsumerState<_Shell> {
       _area = HealthArea.diary;
     }),
   );
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  /// Picks up meals logged from Telegram while the app was in the background.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) ref.read(healthActionsProvider).retry();
+  }
 
   void _log(String day, [String? type]) => setState(() {
         _day = day;
@@ -106,14 +124,15 @@ class _ShellState extends ConsumerState<_Shell> {
       backgroundColor: AppColors.surface,
       appBar: AppBar(
         backgroundColor: AppColors.surface,
-        title: Text(wide ? 'בריאות ותזונה' : (_area == HealthArea.today ? 'בריאות' : _area.title)),
+        title: Text(wide ? 'בריאות ותזונה · ${_area.title}' : (_area == HealthArea.today ? 'בריאות' : _area.title),
+            style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
         actions: [
           IconButton(
             tooltip: 'רענון',
             onPressed: () => ref.read(healthActionsProvider).retry(),
             icon: const Icon(Icons.refresh),
           ),
-          Semantics(
+          if (!wide) Semantics(
             identifier: 'health-open-agent',
             child: IconButton(
               tooltip: 'עוזר התזונה',
@@ -121,7 +140,7 @@ class _ShellState extends ConsumerState<_Shell> {
               icon: const Icon(Icons.chat_bubble_outline),
             ),
           ),
-          Semantics(
+          if (!wide) Semantics(
             identifier: 'health-open-targets',
             child: IconButton(
               tooltip: 'יעדים והגדרות',
@@ -144,8 +163,8 @@ class _ShellState extends ConsumerState<_Shell> {
                 for (final a in HealthArea.values)
                   NavigationDestination(
                     key: Key('health-nav-${a.name}'),
-                    icon: Icon(a.icon, color: HealthColors.muted),
-                    selectedIcon: Icon(a.icon, color: HealthColors.green),
+                    icon: a == HealthArea.log ? Icon(a.icon, size: 32, color: HealthColors.green) : Icon(a.icon, color: HealthColors.muted),
+                    selectedIcon: Icon(a.icon, size: a == HealthArea.log ? 32 : 24, color: HealthColors.green),
                     label: a.short,
                   ),
               ],
@@ -175,16 +194,18 @@ class _ShellState extends ConsumerState<_Shell> {
                         ),
                       ),
                     const Divider(height: 20),
-                    ListTile(
+                    Semantics(identifier: 'health-open-agent', child: ListTile(
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                       leading: const Icon(Icons.chat_bubble_outline),
                       title: const Text('עוזר התזונה'),
                       onTap: () => openAgent(context),
-                    ),
-                    ListTile(
+                    )),
+                    Semantics(identifier: 'health-open-targets', child: ListTile(
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                       leading: const Icon(Icons.tune),
                       title: const Text('יעדים והגדרות'),
                       onTap: () => Navigator.of(context).pushNamed(HealthRoutes.targets),
-                    ),
+                    )),
                   ]),
                 ),
               ),

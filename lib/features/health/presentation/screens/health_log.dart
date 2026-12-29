@@ -9,10 +9,12 @@ import '../../data/device/health_device.dart';
 import '../../data/models/food_item_model.dart';
 import '../../data/models/health_extras.dart';
 import '../../data/models/meal_draft_model.dart';
+import '../../data/models/meal_log_model.dart';
 import '../../data/models/meal_package_model.dart';
 import '../../domain/draft_editing.dart';
 import '../../domain/health_day.dart';
 import '../../domain/providers/health_providers.dart';
+import '../../domain/quick_add_ranker.dart';
 import '../health_format.dart';
 import '../widgets/health_meals.dart';
 import '../widgets/health_pickers.dart';
@@ -37,6 +39,7 @@ class _HealthLogState extends ConsumerState<HealthLog> {
   String? _busy;
   String? _error;
   var _listening = false;
+  late var _whenOpen = widget.day != healthTodayIso() || widget.mealType != null;
 
   HealthActions get _actions => ref.read(healthActionsProvider);
   DateTime? get _at => _day == healthTodayIso() ? null : healthLogTime(_day, _type);
@@ -63,11 +66,11 @@ class _HealthLogState extends ConsumerState<HealthLog> {
     }
   }
 
-  Future<void> _review(MealDraft draft, {String? notice}) async {
+  Future<void> _review(MealDraft draft, {String? notice, bool fresh = true}) async {
     if (!mounted) return;
     setState(() => _busy = null);
     final day = _day;
-    final saved = await openReview(context, ref, draft, notice: notice);
+    final saved = await openReview(context, ref, draft, notice: notice, fresh: fresh);
     if (saved && mounted) widget.onSaved(day);
   }
 
@@ -86,7 +89,7 @@ class _HealthLogState extends ConsumerState<HealthLog> {
       final r = await _actions.intakeFreeText(text, eatenAt: _at, mealType: _type);
       if (!mounted) return;
       _text.clear();
-      await _review(r.draft, notice: geminiNotice(r.geminiError));
+      await _review(r.draft, notice: geminiNotice(r.geminiError), fresh: false);
     });
   }
 
@@ -218,8 +221,8 @@ class _HealthLogState extends ConsumerState<HealthLog> {
     if (picked == 'new') hPush(context, const MealPackageFormScreen());
   }
 
-  Future<void> _duplicate() async {
-    final meal = await pickRecentMeal(context);
+  Future<void> _duplicate([MealLog? picked]) async {
+    final meal = picked ?? await pickRecentMeal(context);
     if (meal == null || !mounted) return;
     await _run('מכין את הארוחה…', () async {
       var d = await _actions.repo.draftFromMeal(meal.id, edit: false, eatenAt: _at ?? DateTime.now());
@@ -240,124 +243,196 @@ class _HealthLogState extends ConsumerState<HealthLog> {
     final ai = ref.watch(healthAiAvailableProvider).valueOrNull ?? false;
     ref.watch(healthPackagesProvider);
     final hasDrafts = ref.watch(healthOpenDraftsProvider).valueOrNull?.isNotEmpty ?? false;
-    final foods = searchFoods(ref.watch(healthFoodsProvider).valueOrNull ?? const [], '').take(6).toList();
+    final quick = ref.watch(healthQuickAddItemsProvider).valueOrNull ?? const <QuickAddItem>[];
+    final yesterday = healthShift(_day, -1);
+    final before = ref.watch(healthMealsProvider((from: yesterday, to: yesterday))).valueOrNull ?? const <MealLog>[];
     final idle = _busy == null;
+    final wide = MediaQuery.sizeOf(context).width >= 900;
 
     final methods = [
       ('library', Icons.menu_book_outlined, 'מהספרייה', _library),
       ('package', Icons.lunch_dining_outlined, 'ארוחה קבועה', _package),
-      ('duplicate', Icons.copy_outlined, 'שכפול ארוחה', _duplicate),
+      ('duplicate', Icons.copy_outlined, 'שכפול ארוחה', () => _duplicate()),
       ('manual', Icons.edit_note, 'הזנה ידנית', _manual),
       if (ai) ('photo', Icons.photo_camera_outlined, 'צילום ארוחה', _mealPhoto),
       ('barcode', Icons.qr_code_scanner, 'ברקוד', _barcode),
       if (ai) ('label', Icons.receipt_long_outlined, 'תווית תזונתית', _label),
     ];
 
+    final dayLabel = _day == healthTodayIso() ? 'היום' : healthShortDate(_day);
     final when = HCard(
-      title: 'מתי',
-      child: HGap(gap: 10, children: [
-        Align(
-          alignment: AlignmentDirectional.centerStart,
-          child: OutlinedButton.icon(
-            onPressed: () async {
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      child: HGap(gap: 8, children: [
+        InkWell(
+          onTap: () => setState(() => _whenOpen = !_whenOpen),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 40),
+            child: Row(children: [
+              const Icon(Icons.event_outlined, size: 20, color: HealthColors.green),
+              const SizedBox(width: 8),
+              Expanded(
+                  child: Text('$dayLabel · ${_type == null ? 'סוג ארוחה אוטומטי' : healthMealTypeLabel(_type!)}', style: hBold)),
+              Text(_whenOpen ? 'סגירה' : 'שינוי', style: const TextStyle(color: HealthColors.green, fontWeight: FontWeight.w600)),
+            ]),
+          ),
+        ),
+        if (_whenOpen) ...[
+          HChipRow([
+            HChip('היום', selected: _day == healthTodayIso(), onTap: () => setState(() => _day = healthTodayIso())),
+            HChip('אתמול',
+                selected: _day == healthShift(healthTodayIso(), -1),
+                onTap: () => setState(() => _day = healthShift(healthTodayIso(), -1))),
+            HChip(healthDaysBetween(_day, healthTodayIso()) > 1 ? healthShortDate(_day) : 'תאריך אחר',
+                selected: healthDaysBetween(_day, healthTodayIso()) > 1, onTap: () async {
               final d = await hPickDay(context, _day);
               if (d != null && mounted) setState(() => _day = d);
-            },
-            icon: const Icon(Icons.event_outlined, size: 18),
-            label: Text(healthDayTitle(_day)),
-          ),
-        ),
-        HChips([
-          HChip('אוטומטי', selected: _type == null, onTap: () => setState(() => _type = null)),
-          for (final t in mealOrder)
-            HChip(healthMealTypeLabel(t), selected: _type == t, onTap: () => setState(() => _type = t)),
-        ]),
+            }),
+          ]),
+          HChipRow([
+            HChip('אוטומטי', selected: _type == null, onTap: () => setState(() => _type = null)),
+            for (final t in mealOrder)
+              HChip(healthMealTypeLabel(t), selected: _type == t, onTap: () => setState(() => _type = t)),
+          ]),
+        ],
       ]),
     );
 
-    final input = HCard(
-      title: 'מה אכלת?',
-      child: HGap(gap: 10, children: [
-        TextField(
-          key: const Key('health-free-text'),
-          controller: _text,
-          minLines: 2,
-          maxLines: 4,
-          textInputAction: TextInputAction.send,
-          onSubmitted: (_) => _submit(),
-          decoration: InputDecoration(
-              hintText: _listening ? 'מקשיב… ספרו מה אכלתם' : 'למשל: 150 גרם חזה עוף, כוס אורז וסלט'),
-        ),
+    final composer = HGap(gap: 8, children: [
+      if (_busy != null)
         Row(children: [
-          if (HealthDevice.canListen) ...[
-            OutlinedButton.icon(
-              key: const Key('health-voice'),
-              onPressed: idle ? _listen : null,
-              icon: Icon(_listening ? Icons.stop_circle_outlined : Icons.mic_none),
-              label: Text(_listening ? 'עצירה' : 'הקלטה'),
-            ),
-            const SizedBox(width: 8),
-          ],
-          Expanded(
-            child: FilledButton(
-              key: const Key('health-free-text-submit'),
-              onPressed: idle && !_listening ? _submit : null,
-              child: const Text('המשך לבדיקה'),
-            ),
-          ),
+          const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)),
+          const SizedBox(width: 10),
+          Expanded(child: Text(_busy!, style: hMuted)),
         ]),
-        if (_busy != null)
-          Row(children: [
-            const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)),
-            const SizedBox(width: 10),
-            Expanded(child: Text(_busy!, style: hMuted)),
-          ]),
-        if (_error != null) HNotice(_error!, icon: Icons.error_outline, warn: true),
+      if (_error != null) HNotice(_error!, icon: Icons.error_outline, warn: true),
+      Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+        Expanded(
+          child: TextField(
+            key: const Key('health-free-text'),
+            controller: _text,
+            minLines: wide ? 2 : 1,
+            maxLines: 4,
+            textInputAction: TextInputAction.send,
+            onSubmitted: (_) => _submit(),
+            decoration: InputDecoration(
+                contentPadding: const EdgeInsets.all(14),
+                hintText: _listening ? 'מקשיב… ספרו מה אכלתם' : 'מה אכלתם? למשל: 150 גרם עוף ואורז'),
+          ),
+        ),
+        if (HealthDevice.canListen) ...[
+          const SizedBox(width: 6),
+          IconButton.outlined(
+            key: const Key('health-voice'),
+            tooltip: _listening ? 'עצירת הקלטה' : 'הקלטה קולית',
+            style: IconButton.styleFrom(minimumSize: const Size(48, 48), foregroundColor: HealthColors.green),
+            onPressed: idle ? _listen : null,
+            icon: Icon(_listening ? Icons.stop_circle_outlined : Icons.mic_none),
+          ),
+        ],
+        if (!wide) ...[
+          const SizedBox(width: 6),
+          IconButton.filled(
+            key: const Key('health-free-text-submit'),
+            tooltip: 'המשך לבדיקה',
+            style: IconButton.styleFrom(minimumSize: const Size(48, 48)),
+            onPressed: idle && !_listening ? _submit : null,
+            icon: const Icon(Icons.arrow_upward),
+          ),
+        ],
       ]),
-    );
+      if (wide)
+        FilledButton(
+          key: const Key('health-free-text-submit'),
+          onPressed: idle && !_listening ? _submit : null,
+          child: const Text('המשך לבדיקה'),
+        ),
+    ]);
 
     final grid = LayoutBuilder(builder: (context, c) {
-      final per = c.maxWidth > 560 ? 4 : 2;
+      final per = c.maxWidth > 560 ? 4 : 3;
       final w = (c.maxWidth - 8 * (per - 1)) / per;
       return Wrap(spacing: 8, runSpacing: 8, children: [
         for (final m in methods)
           SizedBox(
             width: w,
+            height: 84,
             child: HCard(
               key: Key('health-method-${m.$1}'),
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
+              padding: const EdgeInsets.all(8),
               onTap: idle ? m.$4 : null,
-              child: Row(children: [
-                Icon(m.$2, color: HealthColors.green, size: 22),
-                const SizedBox(width: 8),
-                Expanded(child: Text(m.$3, style: hBold)),
+              child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+                Icon(m.$2, color: HealthColors.green, size: 24),
+                const SizedBox(height: 6),
+                FittedBox(fit: BoxFit.scaleDown, child: Text(m.$3, style: hBold.copyWith(fontSize: 14))),
               ]),
             ),
           ),
       ]);
     });
 
-    final frequent = foods.isEmpty
-        ? null
-        : HCard(
-            title: 'מזונות נפוצים',
-            child: Column(children: [
-              for (final f in foods)
-                ListTile(
-                  dense: true,
-                  contentPadding: EdgeInsets.zero,
-                  title: Text(f.name, style: hBold),
-                  subtitle: Text(healthAmount(f.usualAmount, f.servingUnit)),
-                  trailing: const Icon(Icons.add, color: HealthColors.green),
-                  onTap: idle ? () => _fromFoods([f]) : null,
-                ),
+    Widget row(IconData icon, String title, String sub, VoidCallback open, VoidCallback add) => InkWell(
+          onTap: idle ? open : null,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            child: Row(children: [
+              HIcon(icon),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(title, style: hBold, maxLines: 1, overflow: TextOverflow.ellipsis),
+                  Text(sub, style: hMuted),
+                ]),
+              ),
+              IconButton(
+                tooltip: 'הוספת $title',
+                color: HealthColors.green,
+                onPressed: idle ? add : null,
+                icon: const Icon(Icons.add_circle_outline),
+              ),
             ]),
-          );
+          ),
+        );
 
-    return HColumns(
-      main: [input, grid],
-      side: [when, if (hasDrafts) const DraftsCard(), if (frequent != null) frequent],
-      mobile: [if (_day != healthTodayIso() || widget.mealType != null) when, input, grid, if (_day == healthTodayIso() && widget.mealType == null) when, if (hasDrafts) const DraftsCard(), if (frequent != null) frequent],
-    );
+    final foods = {for (final f in ref.watch(healthFoodsProvider).valueOrNull ?? const <FoodItem>[]) f.id: f};
+    final shortcuts = <Widget>[
+      if (before.isNotEmpty)
+        HCard(
+          title: _day == healthTodayIso() ? 'כמו אתמול' : 'כמו ביום הקודם',
+          child: Column(children: [
+            for (final m in before.where((m) => _type == null || m.mealType == _type).take(4))
+              row(mealIcon(m.mealType), m.name, '${healthMealTypeLabel(m.mealType)} · ${healthKcalLabel(m.totalCalories)}',
+                  () => _duplicate(m), () => repeatWithUndo(context, ref, m, at: _at)),
+          ]),
+        ),
+      if (quick.isNotEmpty)
+        HCard(
+          title: 'נפוצים',
+          trailing: const Text('+ מוסיף מיד', style: hMuted),
+          child: Column(children: [
+            for (final q in quick.take(6))
+              row(
+                q.kind == QuickAddKind.package ? Icons.lunch_dining_outlined : Icons.eco_outlined,
+                q.name,
+                '${foods[q.id] == null ? '' : '${healthAmount(foods[q.id]!.usualAmount, foods[q.id]!.servingUnit)} · '}${healthKcalLabel(q.calories)}',
+                () => foods[q.id] == null ? _create(packageId: q.id) : _fromFoods([foods[q.id]!]),
+                () => quickAddWithUndo(context, ref, q, at: _at, mealType: _type),
+              ),
+          ]),
+        ),
+    ];
+    if (shortcuts.isNotEmpty && before.isNotEmpty && _type != null && !before.any((m) => m.mealType == _type)) {
+      shortcuts.removeAt(0);
+    }
+
+    if (wide) {
+      return HColumns(
+        main: [HCard(title: 'מה אכלתם?', child: composer), grid, when],
+        side: [if (hasDrafts) const DraftsCard(), ...shortcuts],
+      );
+    }
+    return Column(children: [
+      Expanded(child: HColumns(main: [when, grid, ...shortcuts, if (hasDrafts) const DraftsCard()], side: const [])),
+      HBottomBar(inset: false, child: composer),
+    ]);
   }
 }

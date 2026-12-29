@@ -21,6 +21,14 @@ alter table public.meal_drafts
 create index if not exists meal_drafts_replaces_meal_idx
   on public.meal_drafts (user_id, replaces_meal_log_id) where replaces_meal_log_id is not null;
 
+-- Keeps the order items were entered in; created_at used to tie inside one transaction.
+alter table public.meal_log_items alter column created_at set default clock_timestamp();
+
+-- Last question asked in Telegram, so a short follow-up keeps its context.
+alter table public.health_telegram_links
+  add column if not exists agent_context jsonb,
+  add column if not exists agent_context_at timestamptz;
+
 create table if not exists public.health_preferences (
   user_id uuid primary key default auth.uid() references auth.users (id) on delete cascade,
   priority_metrics text[] not null default '{calories,protein,fiber}'
@@ -325,12 +333,12 @@ begin
         raise exception 'missing unit conversion';
       end if;
       insert into public.meal_log_items (
-        user_id, meal_log_id, food_item_id, name_snapshot,
+        user_id, meal_log_id, food_item_id, name_snapshot, brand_snapshot, assumptions, estimated_weight_g,
         quantity, serving_amount, serving_unit,
         calories, protein_g, carbs_g, fat_g, fiber_g,
         estimated, confidence, nutrition_source
       ) values (
-        v_user, v_log.id, v_food.id, v_food.name,
+        v_user, v_log.id, v_food.id, v_food.name, v_food.brand, coalesce(v_food.assumptions, '{}'), v_food.estimated_weight_g,
         v_quantity, v_serving_amount, v_serving_unit,
         round(v_food.calories * v_factor, 4),
         round(v_food.protein_g * v_factor, 4),
@@ -344,7 +352,7 @@ begin
 
     if v_food.id is not null then
       update public.food_items
-      set usage_count = usage_count + 1, last_used_at = v_eaten_at
+      set usage_count = usage_count + 1, last_used_at = greatest(last_used_at, v_eaten_at)
       where id = v_food.id and user_id = v_user;
     end if;
   end loop;
@@ -391,12 +399,14 @@ begin
   )
   on conflict (user_id, pattern_key) do update
   set occurrence_count = public.meal_pattern_stats.occurrence_count + 1,
-      last_eaten_at = excluded.last_eaten_at,
-      last_meal_log_id = excluded.last_meal_log_id;
+      last_eaten_at = greatest(public.meal_pattern_stats.last_eaten_at, excluded.last_eaten_at),
+      last_meal_log_id = case when excluded.last_eaten_at >= public.meal_pattern_stats.last_eaten_at
+        or public.meal_pattern_stats.last_meal_log_id is null
+        then excluded.last_meal_log_id else public.meal_pattern_stats.last_meal_log_id end;
 
   if p_package_id is not null then
     update public.meal_packages
-    set usage_count = usage_count + 1, last_used_at = v_eaten_at
+    set usage_count = usage_count + 1, last_used_at = greatest(last_used_at, v_eaten_at)
     where id = p_package_id and user_id = v_user;
   end if;
 
@@ -488,7 +498,7 @@ begin
       select * into v_food from public.food_items
       where id = v_item.food_item_id and user_id = p_user_id and archived = false;
     end if;
-    if v_food.id is null then
+    if v_food.id is null and p_mode = 'duplicate' then
       v_food := private.health_find_food(p_user_id, v_item.name_snapshot, v_item.brand_snapshot);
     end if;
     v_factor := case when v_food.id is null then null else private.health_item_factor(
@@ -587,6 +597,8 @@ declare
   v_new public.meal_logs%rowtype;
   v_result jsonb;
   v_day jsonb;
+  v_unverified uuid[];
+  v_before public.meal_log_items[];
 begin
   select * into v_draft from public.meal_drafts
   where id = p_draft_id and user_id = p_user_id for update;
@@ -596,10 +608,24 @@ begin
     where id = v_draft.replaces_meal_log_id and user_id = p_user_id for update;
   end if;
 
+  -- A snapshot carried over from a logged meal says nothing about whether
+  -- today's library values are verified.
+  select array_agg(f.id) into v_unverified
+  from public.meal_draft_items d
+  join public.food_items f on f.id = d.food_item_id and f.user_id = p_user_id
+  where d.meal_draft_id = p_draft_id and d.user_id = p_user_id
+    and d.nutrition_source = 'manual' and d.food_item_draft->>'match_stage' = 'history'
+    and f.source = 'ai_estimate' and not f.is_verified;
+
   v_result := private.health_commit_draft(p_user_id, p_draft_id, p_save_item_ids, p_accept_links);
   if not coalesce((v_result->>'ok')::boolean, false)
      or coalesce((v_result->>'idempotent_replay')::boolean, false) then
     return v_result;
+  end if;
+
+  if v_unverified is not null then
+    update public.food_items set is_verified = false
+    where user_id = p_user_id and id = any (v_unverified);
   end if;
 
   select * into v_new from public.meal_logs
@@ -613,13 +639,36 @@ begin
     return v_result;
   end if;
 
+  -- Items the user did not rewrite keep their original source and link.
+  select array_agg(o) into v_before from public.meal_log_items o
+  where o.meal_log_id = v_old.id and o.user_id = p_user_id;
+  update public.meal_log_items n set
+    nutrition_source = o.nutrition_source,
+    food_item_id = coalesce(n.food_item_id, o.food_item_id)
+  from unnest(v_before) o
+  where n.meal_log_id = v_new.id and n.user_id = p_user_id
+    and n.name_snapshot = o.name_snapshot and n.serving_unit = o.serving_unit
+    and n.estimated = o.estimated
+    and abs(n.calories / (n.quantity * n.serving_amount) - o.calories / (o.quantity * o.serving_amount)) < 0.01
+    and abs(n.protein_g / (n.quantity * n.serving_amount) - o.protein_g / (o.quantity * o.serving_amount)) < 0.01
+    and abs(n.carbs_g / (n.quantity * n.serving_amount) - o.carbs_g / (o.quantity * o.serving_amount)) < 0.01
+    and abs(n.fat_g / (n.quantity * n.serving_amount) - o.fat_g / (o.quantity * o.serving_amount)) < 0.01
+    and abs(n.fiber_g / (n.quantity * n.serving_amount) - o.fiber_g / (o.quantity * o.serving_amount)) < 0.01;
+
   perform private.health_uncount_meal(p_user_id, v_old.id);
+  update public.food_items f set usage_count = f.usage_count + 1
+  from public.meal_log_items n join public.food_items a on a.id = n.food_item_id and a.archived
+  where n.meal_log_id = v_new.id and n.user_id = p_user_id and f.id = n.food_item_id and f.user_id = p_user_id;
   delete from public.meal_log_items where meal_log_id = v_old.id and user_id = p_user_id;
   update public.meal_log_items set meal_log_id = v_old.id
   where meal_log_id = v_new.id and user_id = p_user_id;
+  if v_new.package_id is null and v_old.package_id is not null then
+    update public.meal_packages set usage_count = usage_count + 1
+    where id = v_old.package_id and user_id = p_user_id;
+  end if;
   update public.meal_logs set
     eaten_at = v_new.eaten_at, eaten_on = v_new.eaten_on, meal_type = v_new.meal_type,
-    name = v_new.name, package_id = v_new.package_id, pattern_key = v_new.pattern_key,
+    name = v_new.name, package_id = coalesce(v_new.package_id, v_old.package_id), pattern_key = v_new.pattern_key,
     total_calories = v_new.total_calories, total_protein_g = v_new.total_protein_g,
     total_carbs_g = v_new.total_carbs_g, total_fat_g = v_new.total_fat_g,
     total_fiber_g = v_new.total_fiber_g
@@ -704,3 +753,77 @@ revoke all on function public.health_draft_from_meal(uuid, uuid, text, timestamp
 revoke all on function public.health_delete_meal(uuid, uuid) from public, anon, authenticated;
 grant execute on function public.health_draft_from_meal(uuid, uuid, text, timestamptz, text, text, text, text) to service_role;
 grant execute on function public.health_delete_meal(uuid, uuid) to service_role;
+
+-- One row per client request, so a retried or doubled write runs once.
+create table if not exists private.health_requests (
+  user_id uuid not null references auth.users (id) on delete cascade,
+  request_id uuid not null,
+  result jsonb not null,
+  created_at timestamptz not null default now(),
+  primary key (user_id, request_id)
+);
+revoke all on table private.health_requests from public, anon, authenticated, service_role;
+
+-- Runs a quick add or a package save at most once per p_request_id.
+create or replace function public.health_write_once(p_request_id uuid, p_kind text, p_args jsonb)
+returns jsonb
+language plpgsql
+security definer
+set search_path to ''
+as $$
+declare
+  v_user uuid := auth.uid();
+  v_result jsonb;
+begin
+  if v_user is null then
+    raise exception 'health write requires an authenticated user';
+  end if;
+  if p_request_id is null then
+    raise exception 'request id required';
+  end if;
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(v_user::text || p_request_id::text, 0));
+  select result into v_result from private.health_requests
+  where user_id = v_user and request_id = p_request_id;
+  if v_result is not null then
+    return v_result || '{"idempotent_replay": true}'::jsonb;
+  end if;
+
+  case p_kind
+    when 'food' then
+      v_result := public.health_quick_add_food((p_args->>'p_food_item_id')::uuid,
+        coalesce((p_args->>'p_quantity')::numeric, 1), (p_args->>'p_eaten_at')::timestamptz, p_args->>'p_meal_type');
+    when 'package' then
+      v_result := public.health_quick_add_package((p_args->>'p_package_id')::uuid,
+        (p_args->>'p_eaten_at')::timestamptz, p_args->>'p_meal_type');
+    when 'save_package' then
+      v_result := public.health_save_package(p_args->>'p_name', p_args->'p_items',
+        (p_args->>'p_package_id')::uuid, p_args->>'p_meal_type', p_args->>'p_description',
+        coalesce((p_args->>'p_is_favorite')::boolean, false), coalesce((p_args->>'p_create_foods')::boolean, false));
+    else
+      raise exception 'invalid kind';
+  end case;
+
+  delete from private.health_requests where user_id = v_user and created_at < now() - interval '1 day';
+  insert into private.health_requests (user_id, request_id, result) values (v_user, p_request_id, v_result);
+  return v_result;
+end;
+$$;
+revoke all on function public.health_write_once(uuid, text, jsonb) from public, anon;
+grant execute on function public.health_write_once(uuid, text, jsonb) to authenticated;
+
+-- Replaces a food's conversions in one transaction, under the caller's RLS.
+create or replace function public.health_replace_conversions(p_food_id uuid, p_conversions jsonb)
+returns void
+language plpgsql
+security invoker
+set search_path to ''
+as $$
+begin
+  delete from public.food_item_conversions where food_item_id = p_food_id and user_id = auth.uid();
+  insert into public.food_item_conversions (user_id, food_item_id, from_unit, to_unit, factor)
+  select auth.uid(), p_food_id, c->>'from_unit', c->>'to_unit', (c->>'factor')::numeric
+  from pg_catalog.jsonb_array_elements(p_conversions) c;
+end;
+$$;
+revoke all on function public.health_replace_conversions(uuid, jsonb) from public, anon;
+grant execute on function public.health_replace_conversions(uuid, jsonb) to authenticated;

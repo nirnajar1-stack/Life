@@ -20,6 +20,20 @@ const _starters = [
   'יש נתונים חסרים או חריגים?',
 ];
 
+/// One-tap follow-ups that fit the previous answer.
+List<String> followUps(Map<String, dynamic>? prev) {
+  if (prev == null) return const [];
+  final kind = prev['kind'], metric = prev['metric'], days = prev['days'];
+  if (!const ['status', 'summary', 'goal_days', 'sources', 'suggest'].contains(kind)) return const [];
+  return [
+    if (kind == 'status') prev['offset'] == 1 ? 'והיום?' : 'ואתמול?',
+    if (kind == 'status') 'ומה עם השבוע?',
+    if (days != null) days == 30 ? 'ומה עם השבוע?' : 'ומה עם החודש?',
+    for (final m in [Metric.protein, Metric.fiber, Metric.calories])
+      if (m.name != metric && !(kind == 'suggest' && m == Metric.calories)) 'ומה עם ${m.label}?',
+  ];
+}
+
 Future<void> openAgent(BuildContext context, [String? question]) =>
     hPush(context, HealthAgentScreen(question: question));
 
@@ -77,13 +91,24 @@ class _HealthAgentScreenState extends ConsumerState<HealthAgentScreen> {
     final chat = ref.watch(healthChatProvider);
     final open = {for (final d in ref.watch(healthOpenDraftsProvider).valueOrNull ?? const <MealDraft>[]) d.id};
     final lastFor = {for (final m in chat.messages) if (m.draft != null) m.draft!.id: m};
-    final starters = HChips([
-      for (final s in _starters) ActionChip(label: Text(s), onPressed: () => _send(s)),
+    final next = chat.busy || chat.messages.isEmpty || chat.messages.last.draft != null ? const <String>[] : followUps(chat.previous);
+    final starters = HGap(gap: 8, children: [
+      for (final s in _starters)
+        HCard(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          onTap: () => _send(s),
+          child: Row(children: [
+            Expanded(child: Text(s, style: const TextStyle(fontWeight: FontWeight.w500))),
+            const Icon(Icons.chevron_right, size: 20, color: HealthColors.green),
+          ]),
+        ),
     ]);
 
     final items = <Widget>[
       if (chat.messages.isEmpty)
         HGap(children: [
+          const Align(alignment: AlignmentDirectional.centerStart, child: HIcon(Icons.forum_outlined)),
+          const Text('במה אפשר לעזור?', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700)),
           const Text('אפשר לשאול על התזונה שלכם, לתעד ארוחה או לתקן ארוחה קודמת. התשובות מחושבות מהנתונים שתיעדתם, וכל שינוי ביומן מחכה לאישור שלכם.',
               style: TextStyle(height: 1.4)),
           starters,
@@ -116,7 +141,7 @@ class _HealthAgentScreenState extends ConsumerState<HealthAgentScreen> {
                     else if (open.contains(m.draft!.id) || ref.watch(healthOpenDraftsProvider).isLoading)
                       FilledButton(
                         onPressed: () => reviewFrom(
-                            context, ref, () => ref.read(healthActionsProvider).readDraft(m.draft!.id)),
+                            context, ref, () => ref.read(healthActionsProvider).readDraft(m.draft!.id), fresh: false),
                         child: const Text('בדיקה ואישור'),
                       )
                     else
@@ -163,6 +188,24 @@ class _HealthAgentScreenState extends ConsumerState<HealthAgentScreen> {
                         itemBuilder: (_, i) => items[items.length - 1 - i],
                       ),
               ),
+              if (next.isNotEmpty)
+                SizedBox(
+                  height: 48,
+                  child: ListView.separated(
+                    scrollDirection: Axis.horizontal,
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    itemCount: next.length,
+                    separatorBuilder: (_, __) => const SizedBox(width: 6),
+                    itemBuilder: (_, i) => Center(
+                      child: ActionChip(
+                        backgroundColor: HealthColors.mint,
+                        side: BorderSide.none,
+                        label: Text(next[i], style: const TextStyle(color: HealthColors.green, fontWeight: FontWeight.w600)),
+                        onPressed: () => _send(next[i]),
+                      ),
+                    ),
+                  ),
+                ),
               Padding(
                 padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
                 child: Row(children: [
@@ -172,7 +215,7 @@ class _HealthAgentScreenState extends ConsumerState<HealthAgentScreen> {
                       controller: _text,
                       textInputAction: TextInputAction.send,
                       onSubmitted: _send,
-                      decoration: const InputDecoration(hintText: 'שאלו או כתבו מה אכלתם'),
+                      decoration: const InputDecoration(hintText: 'שאלו או כתבו מה אכלתם', contentPadding: EdgeInsets.all(14)),
                     ),
                   ),
                   const SizedBox(width: 8),

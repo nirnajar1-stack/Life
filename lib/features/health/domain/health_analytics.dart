@@ -76,7 +76,7 @@ class HealthAnalytics {
         final stat = foods[item.foodKey] ??= FoodStat(item.name);
         stat.total = stat.total + item.nutrients;
         stat.count++;
-        if (!stat.meals.contains(meal)) stat.meals.add(meal);
+        if (stat.meals.isEmpty || !identical(stat.meals.last, meal)) stat.meals.add(meal);
         itemCount++;
         if (item.estimated) estimatedCount++;
       }
@@ -278,12 +278,15 @@ String _stem(String word) {
 List<(FoodItem, FoodItem)> findDuplicates(List<FoodItem> foods) {
   String key(FoodItem f) =>
       (normalizeFoodName(f.name).split(' ').map(_stem).toList()..sort()).join();
-  final keys = foods.map(key).toList();
-  return [
-    for (var i = 0; i < foods.length; i++)
-      for (var j = i + 1; j < foods.length; j++)
-        if (keys[i] == keys[j] ||
-            (foods[i].barcode != null && foods[i].barcode == foods[j].barcode))
-          (foods[i], foods[j]),
-  ];
+  final first = <String, FoodItem>{};
+  final pairs = <(FoodItem, FoodItem)>[];
+  for (final f in foods) {
+    final byName = first[key(f)];
+    final byCode = f.barcode == null ? null : first['#${f.barcode}'];
+    if (byName != null) pairs.add((byName, f));
+    if (byCode != null && !identical(byCode, byName)) pairs.add((byCode, f));
+    first.putIfAbsent(key(f), () => f);
+    if (f.barcode != null) first.putIfAbsent('#${f.barcode}', () => f);
+  }
+  return pairs;
 }

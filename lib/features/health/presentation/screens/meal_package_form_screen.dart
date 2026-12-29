@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../widgets/health_pickers.dart';
 import '../widgets/health_ui.dart';
 import '../../data/models/food_item_model.dart';
 import '../../data/models/meal_package_model.dart';
@@ -84,13 +85,14 @@ class _MealPackageFormScreenState extends ConsumerState<MealPackageFormScreen> {
   }
 
   Future<void> _save() async {
+    if (_saving) return;
     if (_name.text.trim().isEmpty || _items.isEmpty) {
-      setState(() => _error = 'חבילה צריכה שם ולפחות פריט אחד');
+      setState(() => _error = 'יש להזין שם ולהוסיף לפחות רכיב אחד');
       return;
     }
     final unsaved = _items.where((item) => item.needsFoodCreation).toList();
     if (unsaved.isNotEmpty && !_createFoods) {
-      setState(() => _error = 'יש לאשר יצירת מזונות חדשים לפני שמירת החבילה');
+      setState(() => _error = 'יש לאשר יצירת מזונות חדשים לפני השמירה');
       return;
     }
     setState(() {
@@ -102,6 +104,7 @@ class _MealPackageFormScreenState extends ConsumerState<MealPackageFormScreen> {
             packageId: widget.mealPackage?.id ?? _savedPackageId,
             name: _name.text.trim(),
             mealType: _mealType,
+            description: widget.mealPackage?.description,
             isFavorite: _favorite,
             items: _items,
             createFoods: _createFoods,
@@ -116,14 +119,14 @@ class _MealPackageFormScreenState extends ConsumerState<MealPackageFormScreen> {
               );
         } catch (_) {
           if (!mounted) return;
-          setState(() => _error = 'החבילה נשמרה, אבל הקישור לדפוס נכשל');
+          setState(() => _error = 'הארוחה הקבועה נשמרה, אבל הקישור נכשל');
           return;
         }
       }
       if (!mounted) return;
       Navigator.of(context).pop(true);
-    } catch (_) {
-      setState(() => _error = 'שמירת החבילה נכשלה');
+    } catch (e) {
+      if (mounted) setState(() => _error = healthError(e));
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -182,83 +185,77 @@ class _MealPackageFormScreenState extends ConsumerState<MealPackageFormScreen> {
         ref.watch(healthFoodsProvider).valueOrNull ?? const <FoodItem>[];
     final foodsById = {for (final food in foods) food.id: food};
 
+    double? kcal(MealPackageItem i) {
+      final food = foodsById[i.foodItemId];
+      if (food == null) return null;
+      final conv = food.unitFactor(i.servingUnit, food.servingUnit);
+      return conv == null ? null : food.calories * i.quantity * i.servingAmount * conv / food.servingAmount;
+    }
+
+    final total = _items.fold(0.0, (s, i) => s + (kcal(i) ?? 0));
     return HFormPage(
       title: widget.mealPackage == null ? 'ארוחה קבועה חדשה' : 'עריכת ארוחה קבועה',
-        children: [
-          TextField(
-            key: const Key('health-package-name'),
-            controller: _name,
-            decoration: const InputDecoration(labelText: 'שם'),
-          ),
-          DropdownButtonFormField<String>(
-            initialValue: _mealType,
-            items: [
-              for (final type in healthMealTypes)
-                DropdownMenuItem(
-                  value: type,
-                  child: Text(healthMealTypeLabel(type)),
-                ),
-            ],
-            onChanged: (value) => setState(() => _mealType = value ?? 'other'),
-            decoration: const InputDecoration(labelText: 'סוג ארוחה'),
-          ),
+      error: _error,
+      action: Semantics(
+        identifier: 'health-package-save',
+        button: true,
+        child: FilledButton(
+          key: const Key('health-package-save'),
+          onPressed: _saving ? null : _save,
+          child: Text(_saving ? 'שומר…' : 'שמירה'),
+        ),
+      ),
+      children: [
+        HCard(title: 'פרטי הארוחה', child: HGap(children: [
+          HField(_name, 'שם', number: false, key: const Key('health-package-name')),
+          HChips([
+            for (final t in mealOrder)
+              HChip(healthMealTypeLabel(t), selected: _mealType == t, onTap: () => setState(() => _mealType = t)),
+          ]),
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
             title: const Text('מועדף'),
             value: _favorite,
             onChanged: (value) => setState(() => _favorite = value),
           ),
-          const Text('פריטים', style: TextStyle(fontWeight: FontWeight.w700)),
-          for (var i = 0; i < _items.length; i++)
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              title: Text(
-                foodsById[_items[i].foodItemId]?.name ??
-                    _items[i].name ??
-                    'מזון',
-              ),
-              onTap: () => _editAmount(i),
-              subtitle: Text(
-                '${healthAmount(_items[i].quantity * _items[i].servingAmount, _items[i].servingUnit)} · הקישו לשינוי',
-              ),
-              trailing: IconButton(
-                tooltip: 'הסרה',
-                onPressed: () => setState(() => _items.removeAt(i)),
-                icon: const Icon(Icons.close),
-              ),
-            ),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              for (final food in foods)
-                ActionChip(
-                  label: Text(food.name),
-                  onPressed: () => _addFood(food),
+        ])),
+        HCard(
+          title: 'רכיבים',
+          trailing: total > 0 ? Text(healthKcalLabel(total), style: hNum) : null,
+          child: HGap(gap: 8, children: [
+            if (_items.isEmpty) const Text('הוסיפו את המזונות שמרכיבים את הארוחה.', style: hMuted),
+            for (var i = 0; i < _items.length; i++)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(foodsById[_items[i].foodItemId]?.name ?? _items[i].name ?? 'מזון בארכיון', style: hBold),
+                onTap: () => _editAmount(i),
+                subtitle: Text(
+                    '${healthAmount(_items[i].quantity * _items[i].servingAmount, _items[i].servingUnit)}${kcal(_items[i]) == null ? '' : ' · ${healthKcalLabel(kcal(_items[i])!)}'} · הקישו לשינוי'),
+                trailing: IconButton(
+                  tooltip: 'הסרה',
+                  onPressed: () => setState(() => _items.removeAt(i)),
+                  icon: const Icon(Icons.close),
                 ),
-            ],
-          ),
-          if (_items.any((item) => item.needsFoodCreation))
-            CheckboxListTile(
-              key: const Key('health-package-create-foods'),
-              contentPadding: EdgeInsets.zero,
-              title: const Text('צור את המזונות החדשים יחד עם החבילה'),
-              value: _createFoods,
-              onChanged: (value) => setState(() => _createFoods = value ?? false),
+              ),
+            OutlinedButton.icon(
+              onPressed: () async {
+                final picked = await pickFoods(context);
+                picked?.forEach(_addFood);
+              },
+              icon: const Icon(Icons.add),
+              label: const Text('הוספת רכיבים'),
             ),
-          if (_error != null) ...[
-            Text(_error!, style: const TextStyle(color: HealthColors.over)),
-          ],
-          Semantics(
-            identifier: 'health-package-save',
-            button: true,
-            child: FilledButton(
-              key: const Key('health-package-save'),
-              onPressed: _saving ? null : _save,
-              child: Text(_saving ? 'שומר...' : 'שמירה'),
-            ),
-          ),
-        ],
+            if (_items.any((item) => item.needsFoodCreation))
+              CheckboxListTile(
+                key: const Key('health-package-create-foods'),
+                contentPadding: EdgeInsets.zero,
+                title: const Text('יצירת המזונות החדשים בספרייה'),
+                value: _createFoods,
+                onChanged: (value) => setState(() => _createFoods = value ?? false),
+              ),
+          ]),
+        ),
+      ],
     );
   }
 }

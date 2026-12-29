@@ -67,6 +67,7 @@ class _HealthTargetsScreenState extends ConsumerState<HealthTargetsScreen> {
   }
 
   Future<void> _save() async {
+    if (_saving) return;
     final v = <Metric, double>{};
     for (final m in Metric.values) {
       final raw = _fields[m]!.text.trim();
@@ -116,9 +117,7 @@ class _HealthTargetsScreenState extends ConsumerState<HealthTargetsScreen> {
       _excludedFilled = true;
       _excluded.text = prefs.excludedFoods.join(', ');
     }
-    return HealthAuthGate(
-      child: HFormPage(title: 'יעדים והגדרות', children: [
-        HCard(
+    final goals = HCard(
           title: 'יעדי תזונה',
           child: HAsync<List<NutritionTarget>>(
             targets,
@@ -132,25 +131,34 @@ class _HealthTargetsScreenState extends ConsumerState<HealthTargetsScreen> {
                 onPressed: _saving ? null : _save,
                 child: Text(_saving ? 'שומר…' : 'שמירת יעדים'),
               ),
-              if (list.isNotEmpty)
-                ExpansionTile(
-                  tilePadding: EdgeInsets.zero,
-                  title: Text('היסטוריית יעדים (${list.length})'),
-                  children: [
-                    for (final t in list)
-                      ListTile(
-                        contentPadding: EdgeInsets.zero,
-                        title: Text('מ-${healthShortDate(t.effectiveFrom)}.${t.effectiveFrom.substring(0, 4)}'),
-                        subtitle: Text([
-                          for (final m in Metric.values)
-                            if (t.of(m) != null) '${m.label} ${healthValue(m, t.of(m)!)}'
-                        ].join(' · ')),
-                      ),
-                  ],
-                ),
             ]),
           ),
-        ),
+        );
+    final history = targets.valueOrNull ?? const <NutritionTarget>[];
+    return HealthAuthGate(
+      child: Scaffold(
+        appBar: AppBar(title: const Text('יעדים והגדרות')),
+        body: HColumns(flex: 2, main: [
+        goals,
+        if (history.isNotEmpty)
+          HCard(
+            title: 'היסטוריית יעדים',
+            child: HGap(children: [
+              for (final t in history)
+                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Row(children: [
+                    Text('מ-${healthShortDate(t.effectiveFrom)}.${t.effectiveFrom.substring(0, 4)}', style: hBold),
+                    const SizedBox(width: 8),
+                    if (identical(t, active)) const HTag('בתוקף', fg: HealthColors.green, bg: HealthColors.mint),
+                  ]),
+                  Text([
+                    for (final m in Metric.values)
+                      if (t.of(m) != null) '${m.label} ${healthValue(m, t.of(m)!)}'
+                  ].join(' · '), style: hMuted),
+                ]),
+            ]),
+          ),
+        ], side: [
         const HCard(title: 'מדדים מועדפים', child: PriorityPicker()),
         if (prefs != null)
           HCard(
@@ -201,6 +209,7 @@ class _HealthTargetsScreenState extends ConsumerState<HealthTargetsScreen> {
           ),
         ),
       ]),
+      ),
     );
   }
 }

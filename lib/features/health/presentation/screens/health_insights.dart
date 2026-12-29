@@ -62,6 +62,7 @@ class _HealthInsightsState extends ConsumerState<HealthInsights> {
         (_) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Text('${meals.length} ארוחות', style: hMuted),
           for (final m in meals.reversed.take(60)) MealTile(m, showDate: true),
+          if (meals.length > 60) const Text('מוצגות 60 האחרונות.', style: hMuted),
         ]),
       );
 
@@ -97,7 +98,7 @@ class _HealthInsightsState extends ConsumerState<HealthInsights> {
     final full = (from: healthShift(range.from, -len), to: range.to);
 
     final controls = HGap(gap: 8, children: [
-      HChips([
+      HChipRow([
         for (final n in [7, 30, 90])
           HChip('$n ימים',
               selected: _custom == null && _len == n,
@@ -108,9 +109,6 @@ class _HealthInsightsState extends ConsumerState<HealthInsights> {
                   })),
         HChip(_custom == null ? 'טווח אחר' : '${healthShortDate(range.from)}–${healthShortDate(range.to)}',
             selected: _custom != null, onTap: _pickRange),
-      ]),
-      HChips([
-        for (final x in Metric.values) HChip(x.label, selected: x == m, onTap: () => setState(() => _metric = x)),
       ]),
     ]);
 
@@ -152,21 +150,63 @@ class _HealthInsightsState extends ConsumerState<HealthInsights> {
                   : '${avg >= prev ? 'עלייה' : 'ירידה'} של ${_pct(((avg - prev) / prev).abs())} לעומת $len הימים הקודמים (${a.previousLogged} ימי תיעוד)',
               style: hMuted,
             ),
-            const Divider(),
-            NutrientStrip(a.average),
+            const Divider(height: 8),
+            Row(children: [
+              for (final x in Metric.values)
+                Expanded(
+                  child: Semantics(
+                    button: true,
+                    selected: x == m,
+                    child: Material(
+                      color: x == m ? HealthColors.of(x).withValues(alpha: 0.12) : Colors.transparent,
+                      borderRadius: BorderRadius.circular(10),
+                      child: InkWell(
+                        key: Key('health-metric-${x.name}'),
+                        borderRadius: BorderRadius.circular(10),
+                        onTap: () => setState(() => _metric = x),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 2),
+                          child: Column(children: [
+                            FittedBox(
+                                child: Text(healthNumber(x, a.average[x]),
+                                    style: hNum.copyWith(fontSize: 17, color: HealthColors.of(x)))),
+                            FittedBox(
+                                fit: BoxFit.scaleDown,
+                                child: Text(x.label,
+                                    style: TextStyle(
+                                        fontSize: 12.5,
+                                        fontWeight: x == m ? FontWeight.w700 : FontWeight.w400,
+                                        color: x == m ? AppColors.ink : HealthColors.muted))),
+                          ]),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+            ]),
           ]),
         );
 
+        final weekly = len > 45;
         final trend = HCard(
-          title: 'מגמה יומית',
-          child: HGap(gap: 8, children: [
-            _Trend(a.days, m, onTap: (d) => widget.nav.diary(d.day)),
-            Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-              Text(healthShortDate(range.from), style: hMuted),
-              Text(healthShortDate(range.to), style: hMuted),
-            ]),
-            const Text('הקו הכהה מסמן את היעד שהיה בתוקף באותו יום. רווח ריק הוא יום ללא תיעוד. לחיצה על עמודה פותחת את היום.', style: hMuted),
-          ]),
+          title: weekly ? 'מגמה שבועית' : 'מגמה יומית',
+          trailing: Text(weekly ? 'ממוצע יומי' : healthUnit(m), style: hMuted),
+          child: _Trend(
+            key: ValueKey('${range.from}${range.to}'),
+            bars: weekly
+                ? [
+                    for (final p in a.periods(monthly: false))
+                      _Bar('שבוע ${healthShortDate(p.$1)}', healthShortDate(p.$1),
+                          HealthAnalytics.averageOf(p.$2)?[m], HealthAnalytics(p.$2).averageTarget(m),
+                          () => _days('שבוע ${healthShortDate(p.$1)}', p.$2, m)),
+                  ]
+                : [
+                    for (final d in a.days)
+                      _Bar(healthDayTitle(d.day), healthShortDate(d.day), d.logged ? d.total[m] : null,
+                          d.target?.of(m), () => widget.nav.diary(d.day)),
+                  ],
+            m: m,
+          ),
         );
 
         final goals = HCard(
@@ -294,34 +334,33 @@ class _HealthInsightsState extends ConsumerState<HealthInsights> {
                 ? InsightNote(_insight(a), 'אילו הרגלים יש לי?')
                 : null;
 
+        final byType = shares('${m.label} לפי סוג ארוחה', [
+          for (final t in mealOrder)
+            for (final b in types)
+              if (b.label == t) (healthMealTypeLabel(t), b),
+        ]);
+        final byHour = shares('${m.label} לפי שעות', [
+          for (var i = 0; i < hours.length; i++)
+            if (hours[i].meals.isNotEmpty) ('${hours[i].label} ${healthLtr(hourBuckets[i].$3)}', hours[i]),
+        ]);
+        final top = <Widget>[controls, headline, trend, if (note != null) note];
+        final side = [
+          goals,
+          sources(Metric.protein),
+          sources(Metric.fiber),
+          ranking('מזונות נפוצים', [for (final f in foods) (f.name, f.count, f.meals)]),
+          ranking('ארוחות נפוצות', [for (final b in common) (b.label, b.meals.length, b.meals)]),
+          quality,
+        ];
         return HColumns(
-          main: [
-            controls,
-            if (note != null) note,
-            headline,
-            trend,
-            compare,
-            shares('${m.label} לפי סוג ארוחה', [
-              for (final t in mealOrder)
-                for (final b in types)
-                  if (b.label == t) (healthMealTypeLabel(t), b),
-            ]),
-            shares('${m.label} לפי שעות', [
-              for (var i = 0; i < hours.length; i++) ('${hours[i].label} ${healthLtr(hourBuckets[i].$3)}', hours[i]),
-            ]),
-          ],
-          side: [
-            goals,
-            sources(Metric.protein),
-            sources(Metric.fiber),
-            ranking('מזונות נפוצים', [for (final f in foods) (f.name, f.count, f.meals)]),
-            ranking('ארוחות נפוצות', [for (final b in common) (b.label, b.meals.length, b.meals)]),
-            quality,
-          ],
+          main: [...top, compare, byType, byHour],
+          side: side,
+          mobile: [...top, goals, compare, ...side.skip(1).take(2), byType, byHour, ...side.skip(3)],
         );
       },
     );
   }
+
 
   String _insight(HealthAnalytics a) {
     final rated = [
@@ -335,49 +374,142 @@ class _HealthInsightsState extends ConsumerState<HealthInsights> {
   }
 }
 
-class _Trend extends StatelessWidget {
-  const _Trend(this.days, this.m, {required this.onTap});
-  final List<DayStats> days;
+class _Bar {
+  const _Bar(this.title, this.label, this.value, this.target, this.open);
+  final String title, label;
+  final double? value, target;
+  final VoidCallback open;
+}
+
+/// Bar chart with a value axis, the target in force, and tap-to-inspect.
+class _Trend extends StatefulWidget {
+  const _Trend({super.key, required this.bars, required this.m});
+  final List<_Bar> bars;
   final Metric m;
-  final ValueChanged<DayStats> onTap;
+  @override
+  State<_Trend> createState() => _TrendState();
+}
+
+class _TrendState extends State<_Trend> {
+  int? _sel;
+
+  /// Rounds the axis top up to a friendly number.
+  double _nice(double v) {
+    if (v <= 0) return 10;
+    final mag = math.pow(10, (math.log(v) / math.ln10).floor()).toDouble();
+    for (final k in [1.0, 1.2, 1.5, 2.0, 2.5, 3.0, 4.0, 5.0, 6.0, 8.0]) {
+      if (k * mag >= v) return k * mag;
+    }
+    return 10 * mag;
+  }
 
   @override
   Widget build(BuildContext context) {
-    final top = days.fold(1.0, (p, d) => math.max(p, math.max(d.total[m], d.target?.of(m) ?? 0))) * 1.08;
-    const h = 160.0;
-    return SizedBox(
-      height: h,
-      child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-        for (final d in days)
-          Expanded(
-            child: Tooltip(
-              message: '${healthShortDate(d.day)}: ${d.logged ? healthValue(m, d.total[m]) : 'אין תיעוד'}',
-              child: InkWell(
-                onTap: () => onTap(d),
-                child: Stack(alignment: Alignment.bottomCenter, children: [
-                  const SizedBox.expand(),
-                  FractionallySizedBox(
-                    widthFactor: days.length > 40 ? 0.85 : 0.7,
-                    child: Container(
-                      height: d.logged ? math.max(2, h * d.total[m] / top) : 2,
-                      decoration: BoxDecoration(
-                        color: d.logged ? HealthColors.of(m) : AppColors.line,
-                        borderRadius: const BorderRadius.vertical(top: Radius.circular(3)),
+    final bars = widget.bars, m = widget.m;
+    final top = _nice(bars.fold(1.0, (p, b) => math.max(p, math.max(b.value ?? 0, b.target ?? 0))) * 1.02);
+    const h = 170.0;
+    final sel = _sel == null || _sel! >= bars.length ? null : bars[_sel!];
+    final step = (bars.length / 6).ceil();
+    final axis = hMuted.copyWith(fontSize: 11.5);
+    String describe(_Bar b) => b.value == null
+        ? 'אין תיעוד'
+        : '${healthValue(m, b.value!)}${b.target == null ? '' : ' · יעד ${healthValue(m, b.target!)}'}';
+    return HGap(gap: 8, children: [
+      ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 44),
+        child: sel == null
+            ? const Align(alignment: AlignmentDirectional.centerStart, child: Text('הקישו על עמודה לפרטים', style: hMuted))
+            : Row(children: [
+                Expanded(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text(sel.title, style: hBold),
+                    Text(describe(sel), style: hMuted),
+                  ]),
+                ),
+                TextButton(onPressed: sel.open, child: const Text('פתיחה')),
+              ]),
+      ),
+      Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        SizedBox(
+          width: 40,
+          height: h,
+          child: Stack(clipBehavior: Clip.none, children: [
+            for (final k in [0.0, 0.5, 1.0])
+              PositionedDirectional(start: 0, bottom: h * k - 8, child: Text(healthKcal(top * k), style: axis)),
+          ]),
+        ),
+        Expanded(
+          child: Column(children: [
+            SizedBox(
+              height: h,
+              child: Stack(children: [
+                for (final k in [0.0, 0.5, 1.0])
+                  Positioned(left: 0, right: 0, bottom: math.min(h - 1, h * k), child: Container(height: 1, color: AppColors.line)),
+                Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+                  for (var i = 0; i < bars.length; i++)
+                    Expanded(
+                      child: Semantics(
+                        button: true,
+                        label: '${bars[i].title}: ${describe(bars[i])}',
+                        excludeSemantics: true,
+                        onTap: () => setState(() => _sel = i),
+                        child: GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: () => setState(() => _sel = i),
+                          child: Stack(alignment: Alignment.bottomCenter, children: [
+                            const SizedBox.expand(),
+                            if (bars[i].value != null)
+                              FractionallySizedBox(
+                                widthFactor: bars.length > 20 ? 0.72 : 0.6,
+                                child: ConstrainedBox(
+                                  constraints: const BoxConstraints(maxWidth: 44),
+                                  child: Container(
+                                    height: math.max(3, h * bars[i].value! / top),
+                                    decoration: BoxDecoration(
+                                      color: HealthColors.of(m).withValues(alpha: sel == null || _sel == i ? 1 : 0.35),
+                                      borderRadius: const BorderRadius.vertical(top: Radius.circular(4)),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            if (bars[i].target != null)
+                              Positioned(
+                                left: 0,
+                                right: 0,
+                                bottom: h * bars[i].target! / top,
+                                child: Container(height: 2, color: HealthColors.over),
+                              ),
+                          ]),
+                        ),
                       ),
                     ),
-                  ),
-                  if (d.target?.of(m) != null)
-                    Positioned(
-                      left: 0,
-                      right: 0,
-                      bottom: h * d.target!.of(m)! / top,
-                      child: Container(height: 2, color: AppColors.ink),
-                    ),
                 ]),
-              ),
+              ]),
             ),
-          ),
+            const SizedBox(height: 6),
+            Row(children: [
+              for (var i = 0; i < bars.length; i += step)
+                Expanded(
+                  flex: math.min(step, bars.length - i),
+                  child: Text(bars[i].label,
+                      maxLines: 1,
+                      softWrap: false,
+                      overflow: TextOverflow.visible,
+                      textAlign: step == 1 ? TextAlign.center : TextAlign.start,
+                      style: axis),
+                ),
+            ]),
+          ]),
+        ),
       ]),
-    );
+      Wrap(spacing: 14, runSpacing: 4, children: [
+        _legend(Container(width: 10, height: 10, color: HealthColors.of(m)), m.label),
+        _legend(Container(width: 14, height: 2, color: HealthColors.over), 'היעד שהיה בתוקף'),
+        _legend(Container(width: 10, height: 10, decoration: BoxDecoration(border: Border.all(color: HealthColors.muted))), 'רווח = אין תיעוד'),
+      ]),
+    ]);
   }
+
+  Widget _legend(Widget mark, String text) =>
+      Row(mainAxisSize: MainAxisSize.min, children: [mark, const SizedBox(width: 6), Text(text, style: hMuted)]);
 }

@@ -4,6 +4,7 @@ import {
   type AgentMeal,
   answer,
   correctItems,
+  daysIn,
   findItem,
   HELP,
   type Intent,
@@ -44,9 +45,9 @@ async function rows(query: PromiseLike<{ data: unknown; error: { message: string
 async function loadMeals(ch: Channel, from: string): Promise<AgentMeal[]> {
   const data = await rows(
     ch.admin.from("meal_logs").select("*, meal_log_items(*)").eq("user_id", ch.userId)
-      .gte("eaten_on", from).order("eaten_at", { ascending: true }).limit(1000),
+      .gte("eaten_on", from).order("eaten_at", { ascending: false }).limit(1000),
   );
-  return data.map((row) => ({
+  return data.reverse().map((row) => ({
     id: String(row.id),
     day: String(row.eaten_on),
     eatenAt: String(row.eaten_at),
@@ -139,18 +140,27 @@ async function classify(ch: Channel, text: string, previous: Intent | null): Pro
   }
 }
 
-/** Short follow-ups such as "ומה עם סיבים?" reuse the previous question. */
+/** Short follow-ups such as "ומה עם סיבים?" or "אתמול?" reuse the previous question. */
 export function followUp(text: string, previous: Intent | null, metric: Metric | null): Intent | null {
-  if (!previous || !/^ו/.test(text.trim()) || text.length > 40) return null;
-  const days = /חודש/.test(text) ? 30 : /שבוע/.test(text) ? 7 : /אתמול/.test(text) ? -1 : null;
-  if (!metric && days == null) return null;
+  const t = text.trim().replace(/[?!.]+$/, "");
+  if (!previous || t.length > 40) return null;
+  const bare = /^(ה?חלבון|ה?סיבים|ה?פחמימות|ה?שומן|ה?קלוריות|היום|אתמול|(ב|ל)?(ה)?(שבוע|שבועיים|חודש)( האחרון)?)$/.test(t);
+  if (!bare && !/^(ו|אז |מה עם |מה לגבי |לגבי |גם )/.test(t)) return null;
+  const asked = parseAgentIntent(t);
+  if (["log", "correct", "repeat", "set_amount", "medical"].includes(asked.kind)) return null;
+  const span = daysIn(t, 0);
+  const offset = /אתמול/.test(t) ? 1 : /היום/.test(t) ? 0 : null;
+  if (!metric && !span && offset == null) return null;
   switch (previous.kind) {
     case "status":
-      return days && days > 0
-        ? { kind: "summary", days, metric: metric ?? previous.metric }
-        : { kind: "status", metric: metric ?? previous.metric, offset: days === -1 ? 1 : previous.offset };
-    case "summary": case "goal_days": case "sources":
-      return { ...previous, metric: metric ?? previous.metric, days: days && days > 0 ? days : previous.days } as Intent;
+      return span
+        ? { kind: "summary", days: span, metric: metric ?? previous.metric }
+        : { kind: "status", metric: metric ?? previous.metric, offset: offset ?? previous.offset };
+    case "summary":
+      if (offset != null) return { kind: "status", metric: metric ?? previous.metric, offset };
+      return { ...previous, metric: metric ?? previous.metric, days: span || previous.days };
+    case "goal_days": case "sources":
+      return { ...previous, metric: metric ?? previous.metric, days: span || previous.days };
     case "suggest": return { kind: "suggest", metric: metric ?? previous.metric };
     default: return null;
   }
@@ -237,8 +247,10 @@ export async function runAgent(
         if (findItem(last.items.map((item) => ({ name: item.name })), intent.food) < 0) {
           return { reply: `לא מצאתי "${intent.food}" בארוחה האחרונה ("${last.name}").` };
         }
+        const pending = await rows(ch.admin.from("meal_drafts").select("id").eq("user_id", ch.userId)
+          .eq("replaces_meal_log_id", last.id).eq("status", "open").limit(1));
         draft = await draftFromMeal(ch, last.id, "edit");
-        created = true;
+        created = pending.length === 0;
       }
       const items = [...(draft.items ?? []) as Row[]];
       const index = findItem(items, intent.food);

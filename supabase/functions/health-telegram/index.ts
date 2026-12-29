@@ -1,5 +1,5 @@
-import { answer, parseAgentIntent } from "../_shared/health_agent.ts";
-import { applyCorrection as correctDraft, loadAgentData, runAgent } from "../_shared/health_agent_run.ts";
+import { answer, type Intent, metricIn, parseAgentIntent } from "../_shared/health_agent.ts";
+import { applyCorrection as correctDraft, followUp, loadAgentData, runAgent } from "../_shared/health_agent_run.ts";
 import { downloadTelegramMedia, readMedia, telegramMedia } from "../_shared/health_media.ts";
 import { type Channel, draftFromPhoto, draftFromText, transcribe } from "../_shared/health_service.ts";
 import { resolveMealType } from "../_shared/health_meal_type.ts";
@@ -222,15 +222,21 @@ async function handleUpdate(input: {
   }
 
   if (intent.kind === "meal" || intent.kind === "correct") {
-    const asked = parseAgentIntent(text);
+    const previous = intent.kind === "meal" && text.length <= 40 ? await agentContext(admin, userId) : null;
+    const asked = followUp(text, previous, metricIn(text)) ?? parseAgentIntent(text);
     const forAgent = asked.kind !== "log" && asked.kind !== "correct" &&
       (asked.kind !== "unknown" || text.endsWith("?"));
     if (forAgent) {
-      const open = await openTelegramDrafts(admin, userId, botId, chatId);
+      const open = asked.kind === "set_amount" ? await openTelegramDrafts(admin, userId, botId, chatId) : [];
+      if (asked.kind === "set_amount" && !asked.last && open.length > 1) {
+        return { chat_id: chatId, text: "יש כמה טיוטות פתוחות. אשר או בטל את האחרות, או תקן את הכמות באפליקציה." };
+      }
       const result = await runAgent(ch, text, {
-        intent: asked,
-        draftId: open.length ? String(open[open.length - 1].id) : null,
+        intent: asked.kind === "unknown" ? undefined : asked,
+        previous,
+        draftId: open.length ? String(open[0].id) : null,
       });
+      if (result.intent) await rememberIntent(admin, userId, result.intent);
       if (!result.draft) return { chat_id: chatId, text: result.reply };
       const reply = await draftReply(admin, userId, botId, telegramUserId, chatId, result.draft);
       return { ...reply, text: `${result.reply}\n${reply.text}` };
@@ -238,6 +244,8 @@ async function handleUpdate(input: {
   }
 
   if (intent.kind === "help") return { chat_id: chatId, text: helpText() };
+  if (intent.kind === "today") await rememberIntent(admin, userId, { kind: "status", metric: null, offset: 0 });
+  if (intent.kind === "week") await rememberIntent(admin, userId, { kind: "summary", days: 7, metric: null });
   if (intent.kind === "today") return { chat_id: chatId, text: await daySummary(admin, userId) };
   if (intent.kind === "week") return { chat_id: chatId, text: await weekSummary(admin, userId) };
   if (intent.kind === "packages") return { chat_id: chatId, text: await packageList(admin, userId) };
@@ -625,6 +633,17 @@ async function findDraftByMessage(
     p_user_id: userId,
     p_draft_id: data.id,
   });
+}
+
+async function agentContext(admin: ReturnType<typeof serviceClient>, userId: string): Promise<Intent | null> {
+  const { data } = await admin.from("health_telegram_links").select("agent_context")
+    .eq("user_id", userId).gte("agent_context_at", new Date(Date.now() - 30 * 60_000).toISOString()).maybeSingle();
+  return (data?.agent_context as Intent | null) ?? null;
+}
+
+async function rememberIntent(admin: ReturnType<typeof serviceClient>, userId: string, intent: Intent) {
+  await admin.from("health_telegram_links")
+    .update({ agent_context: intent, agent_context_at: new Date().toISOString() }).eq("user_id", userId);
 }
 
 async function daySummary(admin: ReturnType<typeof serviceClient>, userId: string): Promise<string> {

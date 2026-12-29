@@ -22,20 +22,33 @@ String? geminiNotice(String? error) => switch (error) {
 
 /// Opens the review screen and offers undo after a new meal is saved.
 /// Returns true when the meal was saved.
-Future<bool> openReview(BuildContext context, WidgetRef ref, MealDraft draft, {String? notice}) async {
+Future<bool> openReview(BuildContext context, WidgetRef ref, MealDraft draft,
+    {String? notice, bool fresh = false}) async {
   final messenger = ScaffoldMessenger.of(context);
   final actions = ref.read(healthActionsProvider);
   final result = await hPush<MealCommitResult>(
-      context, MealDraftReviewScreen(draft: draft, geminiNotice: notice));
+      context, MealDraftReviewScreen(draft: draft, geminiNotice: notice, fresh: fresh));
   actions.reloadHealth().catchError((_) {});
   if (result == null) return false;
   if (draft.isEdit) {
     hToastOn(messenger, 'הארוחה עודכנה');
   } else {
     showSavedToast(messenger, actions, result.mealLogId, 'הארוחה נשמרה');
+    final offer = _pendingOffer;
+    _pendingOffer = null;
+    if (offer != null) {
+      messenger.showSnackBar(SnackBar(
+        content: const Text('הארוחה הזו חוזרת אצלכם. לשמור אותה כארוחה קבועה?'),
+        duration: const Duration(seconds: 6),
+        persist: false,
+        action: SnackBarAction(label: 'שמירה', onPressed: offer),
+      ));
+    }
   }
   return true;
 }
+
+VoidCallback? _pendingOffer;
 
 void showSavedToast(ScaffoldMessengerState messenger, HealthActions actions, String mealId, String text) {
   hToastOn(messenger, text, action: 'ביטול', onAction: () async {
@@ -49,10 +62,13 @@ void showSavedToast(ScaffoldMessengerState messenger, HealthActions actions, Str
 }
 
 class MealDraftReviewScreen extends ConsumerStatefulWidget {
-  const MealDraftReviewScreen({super.key, required this.draft, this.geminiNotice});
+  const MealDraftReviewScreen({super.key, required this.draft, this.geminiNotice, this.fresh = false});
 
   final MealDraft draft;
   final String? geminiNotice;
+
+  /// Made just now from known foods, so backing out untouched drops it.
+  final bool fresh;
 
   @override
   ConsumerState<MealDraftReviewScreen> createState() => _MealDraftReviewScreenState();
@@ -69,6 +85,7 @@ class _MealDraftReviewScreenState extends ConsumerState<MealDraftReviewScreen> {
   var _busy = false;
   var _asPackage = false;
   var _gapsHidden = false;
+  var _details = false;
   String? _error;
 
   HealthActions get _actions => ref.read(healthActionsProvider);
@@ -130,7 +147,7 @@ class _MealDraftReviewScreenState extends ConsumerState<MealDraftReviewScreen> {
       });
 
   Future<void> _discard() async {
-    if (!await hConfirm(context, 'למחוק את הטיוטה?', 'הטיוטה תימחק ולא תישמר ביומן.', 'מחיקה')) return;
+    if (!widget.fresh && !await hConfirm(context, 'למחוק את הטיוטה?', 'הטיוטה תימחק ולא תישמר ביומן.', 'מחיקה')) return;
     await _run(() async {
       await _actions.discardDraft(_draft.id);
       if (mounted) Navigator.pop(context);
@@ -138,6 +155,20 @@ class _MealDraftReviewScreenState extends ConsumerState<MealDraftReviewScreen> {
   }
 
   Future<void> _commit() => _run(() async {
+        if (!widget.fresh) {
+          // The draft may have changed or closed in Telegram meanwhile.
+          final latest = await _actions.readDraft(_draft.id);
+          if (!mounted) return;
+          if (latest.status != 'open') throw HealthFunctionException('draft_not_open');
+          if (_signature(latest) != _signature(_draft)) {
+            setState(() {
+              _apply(latest);
+              _name.text = latest.name;
+              _error = 'הטיוטה עודכנה במקום אחר. בדקו ואשרו שוב.';
+            });
+            return;
+          }
+        }
         await _save();
         if (!_draft.canCommit) {
           setState(() => _error = healthBlockReasonLabel(_draft.blockReason ?? ''));
@@ -176,38 +207,42 @@ class _MealDraftReviewScreenState extends ConsumerState<MealDraftReviewScreen> {
           }
         }
         await _afterCommit(result);
+        _pendingOffer = _offer;
         if (mounted) Navigator.pop(context, result);
       });
 
+  String _signature(MealDraft d) =>
+      [d.name, d.mealType, d.eatenAt.toIso8601String(), for (final i in d.items) i.id].join('|');
+
   Future<void> _afterCommit(MealCommitResult result) async {
     final suggestion = result.packageSuggestion;
-    var save = _asPackage;
-    if (!save && suggestion != null && suggestion.occurrenceCount > 1 && mounted) {
-      save = await hConfirm(context, 'לשמור כארוחה קבועה?',
-          'הארוחה הזו חזרה ${suggestion.occurrenceCount} פעמים.', 'שמירה');
-    }
-    try {
-      if (save) {
-        final saved = await _actions.savePackage(
-          name: _draft.name,
-          mealType: _type,
-          isFavorite: false,
-          createFoods: true,
-          items: [
-            for (final i in _items)
-              i.toPackageItem(),
-          ],
-        );
+    final actions = _actions;
+    final messenger = ScaffoldMessenger.of(context);
+    final name = _draft.name, type = _type, items = [for (final i in _items) i.toPackageItem()];
+    Future<void> save() async {
+      try {
+        final saved = await actions.savePackage(
+            name: name, mealType: type, isFavorite: false, createFoods: true, items: items);
         if (suggestion != null) {
-          await _actions.linkSavedPackage(patternKey: suggestion.patternKey, packageId: saved.id);
+          await actions.linkSavedPackage(patternKey: suggestion.patternKey, packageId: saved.id);
         }
-      } else if (suggestion != null && suggestion.occurrenceCount > 1) {
-        await _actions.dismissPackageSuggestion(suggestion.patternKey);
+      } catch (_) {
+        hToastOn(messenger, 'הארוחה נשמרה, אבל שמירת הארוחה הקבועה נכשלה');
       }
-    } catch (_) {
-      if (mounted) hToast(context, 'הארוחה נשמרה, אבל שמירת החבילה נכשלה');
+    }
+
+    if (_asPackage) return save();
+    if (suggestion != null && suggestion.occurrenceCount > 1) {
+      actions.dismissPackageSuggestion(suggestion.patternKey).catchError((_) {});
+      // Queued after the undo toast so it never blocks saving.
+      _offer = () async {
+        await save();
+        hToastOn(messenger, 'נשמרה כארוחה קבועה');
+      };
     }
   }
+
+  VoidCallback? _offer;
 
   void _setTime(DateTime at) => _change(() {
         _at = at;
@@ -243,22 +278,21 @@ class _MealDraftReviewScreenState extends ConsumerState<MealDraftReviewScreen> {
   }
 
   Future<void> _add() async {
-    final choice = await hSheet<String>(
-        context,
-        'הוספת רכיב',
-        (ctx) => Column(children: [
-              ListTile(leading: const Icon(Icons.menu_book_outlined), title: const Text('מהספרייה'), onTap: () => Navigator.pop(ctx, 'lib')),
-              ListTile(leading: const Icon(Icons.edit_outlined), title: const Text('הזנה ידנית'), onTap: () => Navigator.pop(ctx, 'manual')),
-            ]));
-    if (choice == null || !mounted) return;
-    if (choice == 'lib') {
-      final foods = await pickFoods(context);
-      if (foods != null) _change(() => _items.addAll(foods.map(draftItemFromFood)));
-    } else {
-      final item = await editDraftItem(context);
-      if (item != null) _change(() => _items.add(item));
-    }
+    final foods = await pickFoods(context);
+    if (foods != null && mounted) _change(() => _items.addAll(foods.map(draftItemFromFood)));
   }
+
+  Future<void> _addManual() async {
+    final item = await editDraftItem(context);
+    if (item != null && mounted) _change(() => _items.add(item));
+  }
+
+  Future<void> _drop() => _run(() async {
+        try {
+          await _actions.discardDraft(_draft.id);
+        } catch (_) {}
+        if (mounted) Navigator.pop(context);
+      });
 
   Future<void> _leave() async {
     final choice = await showDialog<String>(
@@ -273,6 +307,7 @@ class _MealDraftReviewScreenState extends ConsumerState<MealDraftReviewScreen> {
     );
     if (!mounted || choice == null) return;
     if (choice == 'save') return _saveDraft();
+    if (widget.fresh) return _drop();
     Navigator.pop(context);
   }
 
@@ -282,7 +317,27 @@ class _MealDraftReviewScreenState extends ConsumerState<MealDraftReviewScreen> {
     final gaps = _gapsHidden || _draft.matchedPackageId != null ? const <String>[] : descriptionGaps(_draft.rawText, _items);
     final wide = MediaQuery.sizeOf(context).width >= 900;
 
-    final header = HCard(
+    final open = wide || _details;
+    final day = healthTodayIso(_at);
+    final header = !open
+        ? HCard(
+            key: const Key('health-draft-details'),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+            onTap: () => setState(() => _details = true),
+            child: Row(children: [
+              HIcon(mealIcon(_type)),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(_name.text, style: hTitle, maxLines: 2, overflow: TextOverflow.ellipsis),
+                  Text('${healthMealTypeLabel(_type)} · ${day == healthTodayIso() ? 'היום' : healthShortDate(day)} · ${healthTime(_at)}',
+                      style: hMuted),
+                ]),
+              ),
+              const Tooltip(message: 'עריכת פרטי הארוחה', child: Icon(Icons.edit_outlined, size: 20, color: HealthColors.green)),
+            ]),
+          )
+        : HCard(
       child: HGap(gap: 10, children: [
         HField(_name, 'שם הארוחה', number: false, onChanged: (_) {
           if (!_dirty) _change(() {});
@@ -308,7 +363,7 @@ class _MealDraftReviewScreenState extends ConsumerState<MealDraftReviewScreen> {
                 })),
         ]),
         if (!_typeChosen && _draft.mealTypeSource != 'user')
-          Text('סוג הארוחה זוהה לפי ${_draft.mealTypeSource == 'package' ? 'החבילה' : 'השעה'}', style: hMuted),
+          Text('סוג הארוחה נקבע לפי ${_draft.mealTypeSource == 'package' ? 'הארוחה הקבועה' : 'השעה'}', style: hMuted),
       ]),
     );
 
@@ -339,7 +394,11 @@ class _MealDraftReviewScreenState extends ConsumerState<MealDraftReviewScreen> {
           },
         ),
       if (_items.isEmpty) const HNotice('אין רכיבים בארוחה. הוסיפו לפחות רכיב אחד.'),
-      OutlinedButton.icon(onPressed: _add, icon: const Icon(Icons.add), label: const Text('הוספת רכיב')),
+      Row(children: [
+        Expanded(child: OutlinedButton.icon(onPressed: _add, icon: const Icon(Icons.add), label: const Text('הוספת רכיב'))),
+        const SizedBox(width: 8),
+        OutlinedButton(onPressed: _addManual, child: const Text('רכיב ידני')),
+      ]),
     ];
 
     final extras = <Widget>[
@@ -365,9 +424,10 @@ class _MealDraftReviewScreenState extends ConsumerState<MealDraftReviewScreen> {
 
     final actions = _actionsBar(wide);
     return PopScope(
-      canPop: !_dirty,
+      canPop: !_dirty && !widget.fresh,
       onPopInvokedWithResult: (didPop, _) {
-        if (!didPop && !_busy) _leave();
+        if (didPop || _busy) return;
+        _dirty ? _leave() : _drop();
       },
       child: Scaffold(
         appBar: AppBar(title: Text(_draft.isEdit ? 'עריכת ארוחה' : 'אישור ארוחה')),
@@ -480,8 +540,9 @@ class _ItemCard extends StatelessWidget {
         ]),
         const SizedBox(height: 4),
         HChips([
-          if (complete) item.estimated ? const HTag.estimated() : const HTag.verified(),
-          if (complete) HTag(healthSourceLabel(item.nutritionSource)),
+          if (complete && item.estimated) const HTag.estimated(),
+          if (complete) HTag(healthSourceLabel(item.nutritionSource), icon: item.estimated ? null : Icons.verified_outlined,
+              fg: item.estimated ? HealthColors.muted : HealthColors.green, bg: item.estimated ? AppColors.surfaceAlt : HealthColors.mint),
           if (item.needsReview && complete) const HTag('דורש בדיקה', fg: HealthColors.over, bg: AppColors.badgeDangerBg),
           if (!complete && item.reason != null)
             HTag(healthBlockReasonLabel(item.reason!), fg: HealthColors.over, bg: AppColors.badgeDangerBg),
@@ -497,21 +558,24 @@ class _ItemCard extends StatelessWidget {
             IconButton(
                 tooltip: 'הפחתת ${item.name}',
                 visualDensity: VisualDensity.compact,
+                color: HealthColors.green,
                 onPressed: item.amount - _step > 0.001 ? () => onAmount(item.amount - _step) : null,
                 icon: const Icon(Icons.remove_circle_outline)),
-            Flexible(
+            ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: 64, maxWidth: 110),
               child: InkWell(
                 onTap: onEdit,
                 child: Padding(
                   padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 2),
                   child: Text(healthAmount(item.amount, item.servingUnit),
-                      maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)),
+                      textAlign: TextAlign.center, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)),
                 ),
               ),
             ),
             IconButton(
                 tooltip: 'הוספת ${item.name}',
                 visualDensity: VisualDensity.compact,
+                color: HealthColors.green,
                 onPressed: () => onAmount(item.amount + _step),
                 icon: const Icon(Icons.add_circle_outline)),
           ] else

@@ -5,7 +5,9 @@ import '../domain/health_day.dart';
 
 String healthLtr(String value) => '\u2066$value\u2069';
 
-String healthKcal(double value) => value.round().toString();
+final _thousands = NumberFormat('#,##0', 'en');
+
+String healthKcal(double value) => _thousands.format(value.round());
 
 String healthKcalLabel(double value) => '${healthKcal(value)} קק״ל';
 
@@ -65,14 +67,16 @@ String healthMealTypeSourceLabel(String? source) {
   };
 }
 
+const _plural = {'unit': 'יחידות', 'cup': 'כוסות', 'slice': 'פרוסות', 'scoop': 'סקופים'};
+
 String healthAmount(double amount, String unit) =>
-    '${healthGrams(amount)} ${healthServingUnitLabel(unit)}';
+    '${healthGrams(amount)} ${(amount > 1 ? _plural[unit] : null) ?? healthServingUnitLabel(unit)}';
 
 String healthG(double value) => '${healthGrams((value * 10).round() / 10)} ג׳';
 
 String healthSourceLabel(String? source) => switch (source) {
       'catalog' => 'ספרייה',
-      'package' => 'חבילה',
+      'package' => 'ארוחה קבועה',
       'history' => 'היסטוריה',
       'ai_estimate' => 'הערכת AI',
       'manual' => 'הזנה ידנית',
@@ -81,7 +85,7 @@ String healthSourceLabel(String? source) => switch (source) {
     };
 
 String healthChannelLabel(String source) => switch (source) {
-      'package' => 'חבילה',
+      'package' => 'ארוחה קבועה',
       'quick_add' => 'הוספה מהירה',
       'telegram_text' => 'Telegram',
       'telegram_image' => 'תמונה מ-Telegram',
@@ -104,7 +108,9 @@ String healthError(Object error) {
     'product_not_found': 'המוצר לא נמצא במאגר.',
     'invalid_barcode': 'ברקוד צריך להכיל 6 עד 14 ספרות.',
     'barcode_lookup_failed': 'מאגר המוצרים לא זמין כרגע.',
-    'draft_not_open': 'הטיוטה כבר נסגרה.',
+    'draft_not_open': 'הטיוטה כבר נשמרה או בוטלה, ייתכן שבמכשיר אחר.',
+    'too_many_items': 'אפשר לשמור עד 40 רכיבים בארוחה.',
+    'food item not found': 'אחד המזונות הועבר לארכיון.',
     'not_found': 'הפריט לא נמצא.',
     '23505': 'כבר קיים מזון בשם הזה.',
     'duplicate key': 'כבר קיים מזון בשם הזה.',

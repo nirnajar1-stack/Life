@@ -110,7 +110,7 @@ assert(replay.payload.replay === true, "same update must replay");
 const added = await telegram(message(run + 13, run + 13, 7001, "תוסיף עוד בננה"));
 const addedReply = added.payload.reply as Record<string, unknown>;
 assert(
-  String(addedReply.text).split("בננה").length >= 3,
+  String(addedReply.text).split("• בננה").length >= 3,
   `add should keep a second banana line: ${addedReply.text}`,
 );
 

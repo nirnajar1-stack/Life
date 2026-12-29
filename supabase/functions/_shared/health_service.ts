@@ -112,6 +112,12 @@ export function createDraft(ch: Channel, input: {
   });
 }
 
+/** A readable meal name built from its items. */
+export function mealTitle(items: Row[]): string {
+  const names = [...new Set(items.map((item) => String(item.name ?? "").trim()).filter(Boolean))];
+  return names.slice(0, 3).join(", ") + (names.length > 3 ? ` ועוד ${names.length - 3}` : "");
+}
+
 export async function draftFromText(ch: Channel, input: {
   text: string;
   rawText?: string;
@@ -122,7 +128,9 @@ export async function draftFromText(ch: Channel, input: {
   const resolved = resolveHealthText(input.text, catalog);
   const filled = await fillItems(ch, resolved.items, catalog);
   const draft = await createDraft(ch, {
-    name: resolved.name || input.text,
+    name: resolved.matchedPackageId || filled.items.some((item) => !item.food_item_id && item.base_calories == null)
+      ? resolved.name || input.text
+      : mealTitle(filled.items as unknown as Row[]) || resolved.name || input.text,
     items: filled.items,
     eatenAt: input.eatenAt,
     mealType: input.mealType,
@@ -176,7 +184,7 @@ export async function draftFromPhoto(ch: Channel, input: {
   const estimated = await readImage(ch, "photo", input.media, input.hint);
   const items = photoItems(estimated, await loadCatalog(ch)) as Row[];
   return await createDraft(ch, {
-    name: items.map((item) => item.name).join(", "),
+    name: mealTitle(items),
     items,
     eatenAt: input.eatenAt,
     mealType: input.mealType,

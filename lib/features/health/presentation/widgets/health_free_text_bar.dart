@@ -81,14 +81,14 @@ class _HealthFreeTextBarState extends ConsumerState<HealthFreeTextBar> {
           child: FilledButton(
             key: widget.submitKey,
             onPressed: _busy ? null : _submit,
-            child: Text(_busy ? 'מנתח...' : 'פענח'),
+            child: Text(_busy ? 'מנתח…' : 'המשך'),
           ),
         ),
         if (_busy)
           TextButton(
             key: const Key('health-free-text-cancel'),
             onPressed: () => setState(() => _cancelled = true),
-            child: const Text('בטל'),
+            child: const Text('ביטול'),
           ),
       ],
     );

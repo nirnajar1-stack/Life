@@ -9,7 +9,7 @@ import {
   serviceClient,
   verifyRequestUser,
 } from "../_shared/health_http.ts";
-import { createDraft, draftFromMeal, loadCatalog } from "../_shared/health_service.ts";
+import { createDraft, draftFromMeal, loadCatalog, mealTitle } from "../_shared/health_service.ts";
 import {
   packageItems,
   reresolveDraftItems,
@@ -66,10 +66,11 @@ Deno.serve(localPort ? { port: localPort } : {}, async (req) => {
           }),
         });
       }
-      const items = Array.isArray(body.items) ? body.items.slice(0, 40) as Record<string, unknown>[] : [];
+      const items = Array.isArray(body.items) ? body.items as Record<string, unknown>[] : [];
+      if (items.length > 40) return jsonResponse({ error: "too_many_items" }, 400);
       if (items.length === 0) return jsonResponse({ error: "items_required" }, 400);
       const name = (typeof body.name === "string" && body.name.trim()) ||
-        items.map((item) => String(item.name ?? "")).filter(Boolean).join(", ") || "ארוחה";
+        mealTitle(items) || "ארוחה";
       return jsonResponse({ draft: await createDraft(ch, { name, items, eatenAt, mealType }) });
     }
 

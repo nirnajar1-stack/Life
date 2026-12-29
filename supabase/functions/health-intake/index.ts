@@ -90,7 +90,10 @@ Deno.serve(localPort ? { port: localPort } : {}, async (req) => {
         return jsonResponse({ error: "invalid_action" }, 400);
     }
   } catch (error) {
-    const message = error instanceof Error ? error.message : "intake_failed";
-    return jsonResponse({ error: message }, 400);
+    const message = error instanceof Error ? error.message : "";
+    // Only known codes reach the client; database details stay in the logs.
+    if (/^[a-z0-9_]+$/.test(message)) return jsonResponse({ error: message }, 400);
+    console.error("health-intake failed:", message);
+    return jsonResponse({ error: "intake_failed" }, 400);
   }
 });

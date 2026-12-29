@@ -60,7 +60,7 @@ function typeIn(text: string): string | null {
   return null;
 }
 
-function daysIn(text: string, fallback: number): number {
+export function daysIn(text: string, fallback: number): number {
   const n = text.match(/(\d{1,3})\s*(?:ה)?ימים/);
   if (n) return Math.min(90, Math.max(2, Number(n[1])));
   if (/שלושה חודשים|רבעון/.test(text)) return 90;
@@ -99,7 +99,7 @@ export function parseAgentIntent(raw: string): Intent {
     return { kind: "repeat", type: typeIn(text), offset };
   }
 
-  if (!question) {
+  if (!question || /^(תרשום|רשום|תרשמי|תתעד|תעד)\s/.test(text)) {
     const log = text.match(/^(?:תרשום|רשום|תרשמי|תתעד|תעד|תוסיף|הוסף|תוסיפי)\s+(?:לי\s+)?(?:ש)?((?:אכלתי|שתיתי)\s+.+)$/);
     if (log) return { kind: "log", text: log[1] };
     const record = text.match(/^(?:תרשום|רשום|תרשמי|תתעד|תעד)\s+(?:לי\s+)?(.+)$/);

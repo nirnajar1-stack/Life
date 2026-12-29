@@ -34,6 +34,7 @@ class _HealthDiaryState extends ConsumerState<HealthDiary> {
   var _query = '';
   String? _type;
   String? _food;
+  var _limit = 40;
 
   String get _today => healthTodayIso();
 
@@ -44,7 +45,11 @@ class _HealthDiaryState extends ConsumerState<HealthDiary> {
       return (from: s, to: healthShift(s, 6));
     }
     final d = healthDate(_day);
-    return (from: healthIso(DateTime.utc(d.year, d.month)), to: healthIso(DateTime.utc(d.year, d.month + 1, 0)));
+    final pad = _view == _View.day ? 6 : 0;
+    return (
+      from: healthShift(healthIso(DateTime.utc(d.year, d.month)), -pad),
+      to: healthShift(healthIso(DateTime.utc(d.year, d.month + 1, 0)), pad),
+    );
   }
 
   void _move(int dir) {
@@ -135,8 +140,8 @@ class _HealthDiaryState extends ConsumerState<HealthDiary> {
     final detail = _detail(selected);
     switch (_view) {
       case _View.day:
-        final cal = HCard(title: DateFormat('MMMM y', 'he').format(healthDate(_day)), child: _calendar(days));
-        return HColumns(main: [switcher, detail], side: [cal]);
+        final cal = HCard(title: DateFormat('MMMM y', 'he').format(healthDate(_day)), child: _calendar(days.where((d) => d.day.startsWith(_day.substring(0, 8))).toList()));
+        return HColumns(main: [switcher, detail], side: [cal], mobile: [_strip(days), detail]);
       case _View.week:
         return HColumns(main: [
           switcher,
@@ -147,11 +152,64 @@ class _HealthDiaryState extends ConsumerState<HealthDiary> {
           ),
         ], side: [_period(past)]);
       case _View.month:
-        return HColumns(
-          main: [HCard(child: Column(children: [switcher, _calendar(days)])), _period(past)],
-          side: [detail],
-        );
+        final cal = HCard(child: Column(children: [switcher, _calendar(days)]));
+        return HColumns(main: [cal, _period(past)], side: [detail], mobile: [cal, detail, _period(past)]);
     }
+  }
+
+  /// The last seven days up to the selected one, for one-tap jumps on phones.
+  Widget _strip(List<DayStats> days) {
+    final byDay = {for (final d in days) d.day: d};
+    final end = healthDaysBetween(_day, _today) < 4 ? _today : healthShift(_day, 3);
+    return Column(children: [
+      DaySwitcher(
+        title: healthDayTitle(_day),
+        onPrev: () => _move(-1),
+        onNext: _day == _today ? null : () => _move(1),
+        onPick: () async {
+          final d = await hPickDay(context, _day);
+          if (d != null && mounted) setState(() => _day = d);
+        },
+      ),
+      Row(children: [
+        for (var i = 6; i >= 0; i--)
+          Expanded(
+            child: Builder(builder: (_) {
+              final iso = healthShift(end, -i);
+              final date = healthDate(iso);
+              final sel = iso == _day;
+              final logged = byDay[iso]?.logged ?? false;
+              final fg = sel ? Colors.white : AppColors.ink;
+              return Semantics(
+                button: true,
+                selected: sel,
+                label: healthDayTitle(iso),
+                excludeSemantics: true,
+                onTap: () => setState(() => _day = iso),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 2),
+                  child: Material(
+                    color: sel ? HealthColors.green : AppColors.card,
+                    borderRadius: BorderRadius.circular(12),
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(12),
+                      onTap: () => setState(() => _day = iso),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 8),
+                        child: Column(children: [
+                          Text(_weekdays[date.weekday % 7], style: TextStyle(fontSize: 12, color: sel ? Colors.white : HealthColors.muted)),
+                          Text('${date.day}', style: hNum.copyWith(color: fg)),
+                          Icon(Icons.circle, size: 6, color: logged ? (sel ? Colors.white : HealthColors.green) : Colors.transparent),
+                        ]),
+                      ),
+                    ),
+                  ),
+                ),
+              );
+            }),
+          ),
+      ]),
+    ]);
   }
 
   Widget _period(List<DayStats> days) {
@@ -181,6 +239,9 @@ class _HealthDiaryState extends ConsumerState<HealthDiary> {
                 message: 'אפשר להוסיף ארוחה בדיעבד.')
             : HGap(children: [
                 NutrientStrip(d.total),
+                if (d.target?.of(Metric.calories) != null)
+                  HBar(d.total.calories / d.target!.of(Metric.calories)!,
+                      color: d.total.calories > d.target!.of(Metric.calories)! * 1.1 ? HealthColors.over : HealthColors.green),
                 Text(
                   d.target == null
                       ? 'לא היו יעדים בתוקף בתאריך הזה.'
@@ -224,7 +285,7 @@ class _HealthDiaryState extends ConsumerState<HealthDiary> {
         crossAxisCount: 7,
         shrinkWrap: true,
         physics: const NeverScrollableScrollPhysics(),
-        childAspectRatio: 1.05,
+        childAspectRatio: MediaQuery.sizeOf(context).width >= 900 && _view == _View.month ? 1.6 : 1.05,
         mainAxisSpacing: 3,
         crossAxisSpacing: 3,
         children: [
@@ -281,7 +342,7 @@ class _HealthDiaryState extends ConsumerState<HealthDiary> {
     final filters = HCard(
       title: 'סינון',
       child: HGap(children: [
-        HChips([
+        HChipRow([
           HChip('הכול', selected: _type == null, onTap: () => setState(() => _type = null)),
           for (final t in mealOrder)
             HChip(healthMealTypeLabel(t), selected: _type == t, onTap: () => setState(() => _type = t)),
@@ -304,8 +365,9 @@ class _HealthDiaryState extends ConsumerState<HealthDiary> {
       child: found.isEmpty
           ? const AppEmptyState(compact: true, icon: Icons.search_off, title: 'לא נמצאו ארוחות')
           : Column(children: [
-              for (final m in found.take(100)) MealTile(m, showDate: true),
-              if (found.length > 100) const Text('מוצגות 100 האחרונות. צמצמו את החיפוש.', style: hMuted),
+              for (final m in found.take(_limit)) MealTile(m, showDate: true),
+              if (found.length > _limit)
+                TextButton(onPressed: () => setState(() => _limit += 40), child: Text('הצגת עוד (${found.length - _limit})')),
             ]),
     );
     return HColumns(main: [results], side: [filters], mobile: [filters, results]);

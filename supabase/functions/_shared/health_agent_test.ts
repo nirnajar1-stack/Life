@@ -32,6 +32,13 @@ Deno.test("agent understands the core requests", () => {
 Deno.test("follow-up keeps the previous question", () => {
   const text = "ומה עם סיבים?";
   same(followUp(text, { kind: "sources", metric: "protein", days: 30 }, metricIn(text)), { kind: "sources", metric: "fiber", days: 30 });
+  const yesterday = { kind: "status", metric: "protein", offset: 1 } as const;
+  same(followUp("והיום?", yesterday, null), { kind: "status", metric: "protein", offset: 0 });
+  same(followUp("סיבים?", yesterday, "fiber"), { kind: "status", metric: "fiber", offset: 1 });
+  same(followUp("מה לגבי החודש?", yesterday, null), { kind: "summary", days: 30, metric: "protein" });
+  same(followUp("ואתמול?", { kind: "summary", days: 7, metric: null }, null), { kind: "status", metric: null, offset: 1 });
+  same(followUp("וופל", yesterday, null), null);
+  same(followUp("ואכלתי חטיף חלבון", yesterday, "protein"), null);
 });
 
 const n = (calories: number, protein: number, fiber = 0) => ({ calories, protein, fiber, carbs: 0, fat: 0 });

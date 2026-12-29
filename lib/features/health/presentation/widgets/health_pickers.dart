@@ -53,14 +53,25 @@ class _FoodPickerState extends ConsumerState<_FoodPicker> {
         onChanged: (v) => setState(() => _query = v),
         decoration: const InputDecoration(hintText: 'חיפוש מזון', prefixIcon: Icon(Icons.search)),
       ),
+      if (foods.isEmpty)
+        const AppEmptyState(compact: true, icon: Icons.search_off, title: 'לא נמצאו מזונות'),
+      ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.5),
+        child: ListView.builder(
+          shrinkWrap: true,
+          itemCount: foods.length,
+          itemBuilder: (_, i) => _tile(foods[i]),
+        ),
+      ),
       if (widget.onDone != null)
         FilledButton(
           onPressed: _picked.isEmpty ? null : () => widget.onDone!(_picked),
           child: Text(_picked.isEmpty ? 'בחרו מזונות' : 'המשך עם ${_picked.length}'),
         ),
-      if (foods.isEmpty)
-        const AppEmptyState(compact: true, icon: Icons.search_off, title: 'לא נמצאו מזונות'),
-      for (final f in foods.take(40))
+    ]);
+  }
+
+  Widget _tile(FoodItem f) =>
         ListTile(
           contentPadding: EdgeInsets.zero,
           title: Text(f.name),
@@ -73,9 +84,7 @@ class _FoodPickerState extends ConsumerState<_FoodPicker> {
             if (widget.onPick != null) return widget.onPick!(f);
             setState(() => _picked.contains(f) ? _picked.remove(f) : _picked.add(f));
           },
-        ),
-    ]);
-  }
+        );
 }
 
 Future<MealLog?> pickRecentMeal(BuildContext context) {
@@ -90,7 +99,13 @@ Future<MealLog?> pickRecentMeal(BuildContext context) {
         onRetry: () => ref.invalidate(healthMealsProvider(range)),
         builder: (meals) {
           final seen = <String>{};
-          final unique = meals.reversed.where((m) => seen.add(m.name)).take(20).toList();
+          // Yesterday's meals all stay available; older ones appear once per name.
+          final yesterday = healthShift(today, -1);
+          final recent = meals.reversed.toList();
+          final unique = [
+            ...recent.where((m) => m.eatenOn == yesterday && seen.add(m.name)),
+            ...recent.where((m) => m.eatenOn != yesterday && seen.add(m.name)),
+          ].take(25).toList();
           if (unique.isEmpty) {
             return const AppEmptyState(
                 compact: true, icon: Icons.history, title: 'אין ארוחות ב-30 הימים האחרונים');
@@ -101,7 +116,7 @@ Future<MealLog?> pickRecentMeal(BuildContext context) {
                 contentPadding: EdgeInsets.zero,
                 leading: Icon(mealIcon(m.mealType)),
                 title: Text(m.name),
-                subtitle: Text('${healthShortDate(m.eatenOn)} · ${healthKcalLabel(m.totalCalories)}'),
+                subtitle: Text('${m.eatenOn == yesterday ? 'אתמול' : m.eatenOn == today ? 'היום' : healthShortDate(m.eatenOn)} · ${healthMealTypeLabel(m.mealType)} · ${healthKcalLabel(m.totalCalories)}'),
                 onTap: () => Navigator.pop(ctx, m),
               ),
           ]);
@@ -235,6 +250,15 @@ class _ItemEditorState extends State<_ItemEditor> {
               }),
         ),
       ]),
+      if (item != null && item.nutrientsComplete)
+        HChips([
+          for (final (k, label) in const [(0.5, 'חצי'), (1.0, 'כרגיל'), (1.5, '×1.5'), (2.0, 'כפול')])
+            HChip(label, selected: _unit == item.servingUnit && _amount.text == fieldText(item.amount * k), onTap: () {
+              _unit = item.servingUnit;
+              _amount.text = fieldText(item.amount * k);
+              _rescale();
+            }),
+        ]),
       Text('ערכים לכמות שנאכלה', style: hBold),
       if (item?.baseServingAmount != null && item!.baseCalories != null)
         Text('בסיס החישוב: ${healthKcalLabel(item.baseCalories!)} ל-${healthAmount(item.baseServingAmount!, item.baseServingUnit ?? item.servingUnit)}',

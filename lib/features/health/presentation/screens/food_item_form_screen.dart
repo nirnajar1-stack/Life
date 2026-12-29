@@ -43,6 +43,7 @@ class _FoodItemFormScreenState extends ConsumerState<FoodItemFormScreen> {
       if (u != _unit) _Conv(u, TextEditingController(text: fieldText(f!.unitFactor(u, _unit)))),
   ];
   var _saving = false;
+  String? _createdId;
   String? _error;
 
   @override
@@ -56,6 +57,7 @@ class _FoodItemFormScreenState extends ConsumerState<FoodItemFormScreen> {
   String? _opt(TextEditingController c) => c.text.trim().isEmpty ? null : c.text.trim();
 
   Future<void> _save() async {
+    if (_saving) return;
     final serving = parseNumber(_serving.text);
     final usual = parseNumber(_usual.text);
     final v = {for (final m in Metric.values) m: parseNumber(_values[m]!.text)};
@@ -82,7 +84,7 @@ class _FoodItemFormScreenState extends ConsumerState<FoodItemFormScreen> {
     double keep(Metric m) => f != null && _values[m]!.text == fieldText(f!.nutrients[m]) ? f!.nutrients[m] : v[m]!;
     final convs = [for (final c in _convs) FoodConversion(c.unit, _unit, parseNumber(c.factor.text)!)];
     final convsChanged = f == null
-        ? convs.isNotEmpty
+        ? convs.isNotEmpty || _createdId != null
         : convs.length != f!.conversions.length ||
             convs.any((c) => c.toUnit != f!.servingUnit || fieldText(f!.unitFactor(c.fromUnit, c.toUnit)) != fieldText(c.factor));
     setState(() {
@@ -93,7 +95,7 @@ class _FoodItemFormScreenState extends ConsumerState<FoodItemFormScreen> {
       final actions = ref.read(healthActionsProvider);
       final saved = await actions.saveFood(
         FoodItem(
-          id: f?.id ?? '',
+          id: f?.id ?? _createdId ?? '',
           name: _name.text.trim(),
           brand: _opt(_brand),
           servingAmount: serving!,
@@ -112,8 +114,10 @@ class _FoodItemFormScreenState extends ConsumerState<FoodItemFormScreen> {
           defaultAmount: usual,
           conversions: convs,
         ),
-        withConversions: convsChanged,
+        withConversions: false,
       );
+      _createdId = saved.id;
+      if (convsChanged) await actions.saveConversions(saved.id, convs);
       if (_verified && f?.estimated == true) await actions.verifyFood(saved.id);
       if (!mounted) return;
       final fresh = (ref.read(healthFoodsProvider).valueOrNull ?? const <FoodItem>[])
@@ -131,7 +135,19 @@ class _FoodItemFormScreenState extends ConsumerState<FoodItemFormScreen> {
   Widget build(BuildContext context) {
     final unit = healthServingUnitLabel(_unit);
     final free = healthServingUnits.where((u) => u != _unit && !_convs.any((c) => c.unit == u)).toList();
-    return HFormPage(title: f == null ? 'מזון חדש' : 'עריכת מזון', children: [
+    return HFormPage(
+        title: f == null ? 'מזון חדש' : 'עריכת מזון',
+        error: _error,
+        action: Semantics(
+          identifier: 'health-food-save',
+          button: true,
+          child: FilledButton(
+            key: const Key('health-food-save'),
+            onPressed: _saving ? null : _save,
+            child: Text(_saving ? 'שומר…' : 'שמירה'),
+          ),
+        ),
+        children: [
       if (s != null)
         HNotice(
           s!.origin == 'label'
@@ -144,6 +160,7 @@ class _FoodItemFormScreenState extends ConsumerState<FoodItemFormScreen> {
           f!.estimated ? const HTag.estimated() : const HTag.verified(),
           HTag('מקור: ${healthSourceLabel(f!.source)}'),
         ]),
+      HCard(title: 'פרטי המזון', child: HGap(children: [
       HField(_name, 'שם', number: false, key: const Key('health-food-name')),
       Row(children: [
         Expanded(child: HField(_brand, 'מותג (לא חובה)', number: false)),
@@ -162,7 +179,14 @@ class _FoodItemFormScreenState extends ConsumerState<FoodItemFormScreen> {
           ),
         ),
       ]),
-      const Text('ערכים תזונתיים לפי כמות בסיס', style: hBold),
+      SwitchListTile(
+        contentPadding: EdgeInsets.zero,
+        title: const Text('מועדף'),
+        value: _favorite,
+        onChanged: (v) => setState(() => _favorite = v),
+      ),
+      ])),
+      HCard(title: 'ערכים תזונתיים לפי כמות בסיס', child: HGap(children: [
       Row(children: [
         Expanded(child: HField(_serving, 'כמות בסיס')),
         const SizedBox(width: 10),
@@ -186,7 +210,8 @@ class _FoodItemFormScreenState extends ConsumerState<FoodItemFormScreen> {
           value: _verified,
           onChanged: (v) => setState(() => _verified = v),
         ),
-      const Text('מנה ויחידות', style: hBold),
+      ])),
+      HCard(title: 'מנה ויחידות', child: HGap(children: [
       HField(_usual, 'הכמות שאני אוכל בדרך כלל (לא חובה)', suffix: unit),
       for (final c in _convs)
         Row(children: [
@@ -211,22 +236,20 @@ class _FoodItemFormScreenState extends ConsumerState<FoodItemFormScreen> {
             ),
           ),
         ),
+      ])),
+      HCard(
+        padding: const EdgeInsets.symmetric(horizontal: 16),
+        child: ExpansionTile(
+          initiallyExpanded: _barcode.text.isNotEmpty || _image.text.isNotEmpty,
+          maintainState: true,
+          tilePadding: EdgeInsets.zero,
+          shape: const Border(),
+          childrenPadding: const EdgeInsets.only(top: 6, bottom: 16),
+          title: const Text('ברקוד ותמונה', style: hTitle),
+          children: [HGap(children: [
       HField(_barcode, 'ברקוד (לא חובה)'),
       HField(_image, 'כתובת תמונה (לא חובה)', number: false, hint: 'https://'),
-      SwitchListTile(
-        contentPadding: EdgeInsets.zero,
-        title: const Text('מועדף'),
-        value: _favorite,
-        onChanged: (v) => setState(() => _favorite = v),
-      ),
-      if (_error != null) Text(_error!, style: const TextStyle(color: HealthColors.over)),
-      Semantics(
-        identifier: 'health-food-save',
-        button: true,
-        child: FilledButton(
-          key: const Key('health-food-save'),
-          onPressed: _saving ? null : _save,
-          child: Text(_saving ? 'שומר…' : 'שמירה'),
+          ])],
         ),
       ),
     ]);

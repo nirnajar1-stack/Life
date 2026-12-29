@@ -147,7 +147,7 @@ class HealthActions {
   /// The write already succeeded, so a failed refresh must not report failure.
   Future<void> _refresh() async {
     try {
-      await reloadHealth();
+      await _refresh();
     } catch (_) {}
   }
 
@@ -155,6 +155,17 @@ class HealthActions {
     _ref.invalidate(healthPreferencesProvider);
     _ref.invalidate(healthAiAvailableProvider);
     _refresh();
+  }
+
+  /// Logs a copy of a past meal in one step. Returns the new meal's id.
+  Future<String> repeatMeal(String mealId, {DateTime? eatenAt}) async {
+    final draft = await _repo.draftFromMeal(mealId, edit: false, eatenAt: eatenAt ?? DateTime.now());
+    try {
+      return (await commitDraft(draft.id)).mealLogId;
+    } catch (_) {
+      await discardDraft(draft.id).catchError((_) {});
+      rethrow;
+    }
   }
 
   Future<void> deleteMeal(String id) async {
@@ -226,7 +237,7 @@ class HealthActions {
 
   Future<void> discardDraft(String draftId) async {
     await _repo.discardDraft(draftId);
-    await reloadHealth();
+    _ref.invalidate(healthOpenDraftsProvider);
   }
 
   Future<MealCommitResult> commitDraft(
@@ -257,24 +268,30 @@ class HealthActions {
   Future<FoodItem> saveFood(FoodItem food, {bool withConversions = false}) async {
     final saved = await _repo.saveFood(food);
     if (withConversions) await _repo.saveConversions(saved.id, food.conversions);
-    await reloadHealth();
+    await _refresh();
     return saved;
   }
 
-  Future<void> archiveFood(String id) async {
-    await _repo.archiveFood(id);
-    await reloadHealth();
+  Future<void> saveConversions(String foodId, List<FoodConversion> conversions) async {
+    await _repo.saveConversions(foodId, conversions);
+    await _refresh();
+  }
+
+  Future<void> archiveFood(String id, {bool archived = true}) async {
+    await _repo.archiveFood(id, archived: archived);
+    await _refresh();
   }
 
   Future<void> verifyFood(String id) async {
     await _repo.verifyFood(id);
-    await reloadHealth();
+    await _refresh();
   }
 
   Future<MealPackage> savePackage({
     String? packageId,
     required String name,
     String? mealType,
+    String? description,
     required bool isFavorite,
     required List<MealPackageItem> items,
     bool createFoods = false,
@@ -283,17 +300,18 @@ class HealthActions {
       packageId: packageId,
       name: name,
       mealType: mealType,
+      description: description,
       isFavorite: isFavorite,
       items: items,
       createFoods: createFoods,
     );
-    await reloadHealth();
+    await _refresh();
     return saved;
   }
 
-  Future<void> archivePackage(String id) async {
-    await _repo.archivePackage(id);
-    await reloadHealth();
+  Future<void> archivePackage(String id, {bool archived = true}) async {
+    await _repo.archivePackage(id, archived: archived);
+    await _refresh();
   }
 
   Future<Map<String, dynamic>> createTelegramLinkCode() async {
@@ -326,7 +344,7 @@ class HealthActions {
       fatG: fatG,
       fiberG: fiberG,
     );
-    await reloadHealth();
+    await _refresh();
   }
 }
 
