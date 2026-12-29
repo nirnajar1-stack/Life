@@ -2,11 +2,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../../core/layout/app_layout.dart';
 import '../../../../core/theme/app_theme.dart';
 import '../../../../core/widgets/app_feedback.dart';
 import '../../domain/providers/health_providers.dart';
+import '../health_format.dart';
 import '../widgets/health_auth_gate.dart';
+import '../widgets/health_ui.dart';
 
 class HealthTelegramScreen extends ConsumerStatefulWidget {
   const HealthTelegramScreen({super.key});
@@ -47,28 +48,33 @@ class _HealthTelegramScreenState extends ConsumerState<HealthTelegramScreen> {
           loading: () => const Center(child: CircularProgressIndicator()),
           error: (error, _) => AppErrorState(
             title: 'לא ניתן לטעון את החיבור',
-            error: error,
+            error: healthError(error),
             onRetry: () => ref.invalidate(healthTelegramStatusProvider),
           ),
           data: (data) {
             final linked = data?['linked'] == true;
             final enabled = data?['enabled'] == true;
-            return AppLayout.constrain(
-              context: context,
-              child: ListView(
-                padding: AppLayout.pagePadding,
+            return SingleChildScrollView(
+              padding: const EdgeInsets.all(16),
+              child: Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 640), child: HCard(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  const Text(
-                    'Life Health',
-                    style: TextStyle(fontWeight: FontWeight.w800, fontSize: 22),
-                  ),
+                  Row(children: [
+                    const HIcon(Icons.send_outlined),
+                    const SizedBox(width: 12),
+                    const Expanded(child: Text('Life Health', style: hTitle)),
+                    linked && enabled
+                        ? const HTag('מחובר', fg: HealthColors.green, bg: HealthColors.mint)
+                        : HTag(linked ? 'כבוי' : 'לא מחובר'),
+                  ]),
                   const SizedBox(height: 8),
                   Text(
                     linked
                         ? (enabled
-                            ? 'החשבון מקושר לבוט. ארוחה נשמרת רק אחרי אישור בטלגרם.'
+                            ? 'החשבון מקושר לבוט. אפשר לאשר טיוטה ב-Telegram או באפליקציה, והיא תישמר פעם אחת בלבד.'
                             : 'החשבון מקושר, והאינטגרציה כבויה.')
-                        : 'צור קוד חד־פעמי ושלח אותו לבוט Life Health. הקוד תקף ל־10 דקות.',
+                        : 'צרו קוד חד־פעמי ושלחו אותו לבוט Life Health. הקוד תקף ל־10 דקות.',
                   ),
                   if (_code != null) ...[
                     const SizedBox(height: 16),
@@ -88,7 +94,7 @@ class _HealthTelegramScreenState extends ConsumerState<HealthTelegramScreen> {
                     TextButton(
                       onPressed: () =>
                           Clipboard.setData(ClipboardData(text: _code!)),
-                      child: const Text('העתק קוד'),
+                      child: const Text('העתקת הקוד'),
                     ),
                   ],
                   if (_error != null) ...[
@@ -112,7 +118,7 @@ class _HealthTelegramScreenState extends ConsumerState<HealthTelegramScreen> {
                                       created['expires_at']?.toString();
                                 });
                               }),
-                      child: Text(linked ? 'קוד לקישור מחדש' : 'צור קוד קישור'),
+                      child: Text(linked ? 'קוד לקישור מחדש' : 'יצירת קוד קישור'),
                     ),
                   ),
                   if (linked) ...[
@@ -136,7 +142,9 @@ class _HealthTelegramScreenState extends ConsumerState<HealthTelegramScreen> {
                       child: OutlinedButton(
                         onPressed: _busy
                             ? null
-                            : () => _run(() async {
+                            : () async {
+                                if (!await hConfirm(context, 'לנתק את Telegram?', 'ארוחות שכבר תועדו יישמרו.', 'ניתוק')) return;
+                                await _run(() async {
                                   await ref
                                       .read(healthActionsProvider)
                                       .unlinkTelegram();
@@ -144,13 +152,15 @@ class _HealthTelegramScreenState extends ConsumerState<HealthTelegramScreen> {
                                     _code = null;
                                     _expiresAt = null;
                                   });
-                                }),
-                        child: const Text('נתק את Telegram'),
+                                });
+                              },
+                        child: const Text('ניתוק Telegram'),
                       ),
                     ),
                   ],
                 ],
               ),
+              ))),
             );
           },
         ),

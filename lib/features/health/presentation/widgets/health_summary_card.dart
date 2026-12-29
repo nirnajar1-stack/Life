@@ -7,8 +7,8 @@ import '../../domain/providers/health_providers.dart';
 import '../health_format.dart';
 import '../health_routes.dart';
 import '../screens/health_sign_in_screen.dart';
-import 'health_add_food_sheet.dart';
 import 'health_free_text_bar.dart';
+import 'health_ui.dart';
 
 class HealthSummaryCard extends ConsumerWidget {
   const HealthSummaryCard({super.key});
@@ -51,7 +51,7 @@ class HealthSummaryCard extends ConsumerWidget {
           child: Center(child: CircularProgressIndicator()),
         ),
         error: (error, _) => Text(
-          'לא ניתן לטעון בריאות: $error',
+          'לא ניתן לטעון את נתוני הבריאות. ${healthError(error)}',
           style: const TextStyle(color: AppColors.danger),
         ),
         data: (today) {
@@ -78,41 +78,33 @@ class HealthSummaryCard extends ConsumerWidget {
                         ),
                       ),
                       const SizedBox(height: 12),
+                      if (today.meals.isEmpty)
+                        const Text('עוד לא תועדו ארוחות היום', style: TextStyle(color: AppColors.muted))
+                      else ...[
                       Row(
                         children: [
                           Expanded(
                             child: _Metric(
                               label: 'קלוריות',
                               value: healthKcal(today.calories),
-                              target: target == null
-                                  ? null
-                                  : healthKcal(target.caloriesTarget),
+                              target: target == null ? null : healthKcal(target.caloriesTarget),
                             ),
                           ),
                           Expanded(
                             child: _Metric(
                               label: 'חלבון',
-                              value: '${healthGrams(today.proteinG)}g',
-                              target: target == null
-                                  ? null
-                                  : '${healthGrams(target.proteinTargetG)}g',
+                              value: healthG(today.proteinG),
+                              target: target == null ? null : healthG(target.proteinTargetG),
                             ),
                           ),
                         ],
                       ),
                       if (target != null) ...[
                         const SizedBox(height: 12),
-                        _Progress(
-                          label: 'קלוריות',
-                          value: today.calories,
-                          target: target.caloriesTarget,
-                        ),
+                        _Progress(label: 'קלוריות', value: today.calories, target: target.caloriesTarget),
                         const SizedBox(height: 8),
-                        _Progress(
-                          label: 'חלבון',
-                          value: today.proteinG,
-                          target: target.proteinTargetG,
-                        ),
+                        _Progress(label: 'חלבון', value: today.proteinG, target: target.proteinTargetG),
+                      ],
                       ],
                     ],
                   ),
@@ -127,10 +119,12 @@ class HealthSummaryCard extends ConsumerWidget {
                 ),
               ],
               const SizedBox(height: 12),
-              const HealthFreeTextBar(
-                fieldKey: Key('health-home-free-text'),
-                submitKey: Key('health-home-free-text-submit'),
-                submitIdentifier: 'health-home-free-text-submit',
+              const HealthTheme(
+                child: HealthFreeTextBar(
+                  fieldKey: Key('health-home-free-text'),
+                  submitKey: Key('health-home-free-text-submit'),
+                  submitIdentifier: 'health-home-free-text-submit',
+                ),
               ),
               const SizedBox(height: 8),
               Align(
@@ -138,9 +132,12 @@ class HealthSummaryCard extends ConsumerWidget {
                 child: Semantics(
                   identifier: 'health-add-food',
                   button: true,
-                  child: FilledButton(
-                    onPressed: () => showHealthAddFoodSheet(context),
-                    child: const Text('+ הוסף אוכל'),
+                  child: HealthTheme(
+                    child: OutlinedButton.icon(
+                      onPressed: () => Navigator.of(context).pushNamed(HealthRoutes.log),
+                      icon: const Icon(Icons.add),
+                      label: const Text('תיעוד ארוחה'),
+                    ),
                   ),
                 ),
               ),

@@ -4,12 +4,17 @@ import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:intl/date_symbol_data_local.dart';
+import 'package:life_app/features/health/data/models/health_extras.dart';
+import 'package:life_app/features/health/domain/health_day.dart';
 import 'package:life_app/core/auth/auth_providers.dart';
 import 'package:life_app/features/health/data/models/health_today_summary.dart';
 import 'package:life_app/features/health/domain/providers/health_providers.dart';
 import 'package:life_app/features/health/presentation/health_routes.dart';
 import 'package:life_app/features/health/presentation/screens/health_today_screen.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+
+import 'health_upgrade_test.dart' show food, meal, target;
 
 void main() {
   test('web semantics host stays left-to-right on the RTL page', () {
@@ -22,57 +27,64 @@ void main() {
     expect(html, contains('direction: ltr'));
   });
 
-  testWidgets('Health Today יעדים and ספרייה open their own routes', (
-    tester,
-  ) async {
-    await tester.binding.setSurfaceSize(const Size(1280, 800));
-    addTearDown(() => tester.binding.setSurfaceSize(null));
+  setUpAll(() => initializeDateFormatting('he'));
 
+  for (final size in const [Size(390, 844), Size(1440, 900)]) {
+    testWidgets('all areas render without overflow at ${size.width}', (tester) async {
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(_app(withData: true));
+      await tester.pumpAndSettle();
+      expect(find.text('500'), findsWidgets);
+      for (final area in ['diary', 'log', 'insights', 'library', 'today']) {
+        await tester.tap(find.byKey(Key('health-nav-$area')));
+        await tester.pumpAndSettle();
+
+      }
+    });
+  }
+
+  testWidgets('no target shows a prompt and no percentage', (tester) async {
     await tester.pumpWidget(_app());
     await tester.pumpAndSettle();
+    expect(find.text('לא הוגדר יעד'), findsOneWidget);
+    expect(find.textContaining('%'), findsNothing);
+  });
 
-    final targets = tester.getRect(find.widgetWithText(TextButton, 'יעדים'));
-    final library = tester.getRect(find.widgetWithText(TextButton, 'ספרייה'));
-    expect(targets.overlaps(library), isFalse);
-    expect(targets.right, lessThanOrEqualTo(library.left));
-
+  testWidgets('settings and Telegram open their own routes', (tester) async {
+    await tester.pumpWidget(_app());
+    await tester.pumpAndSettle();
     await tester.tap(find.bySemanticsIdentifier('health-open-targets'));
     await tester.pumpAndSettle();
-    expect(find.text('יעדי תזונה'), findsOneWidget);
-    expect(
-      ModalRoute.of(tester.element(find.text('יעדי תזונה')))!.settings.name,
-      HealthRoutes.targets,
-    );
-
-    tester.state<NavigatorState>(find.byType(Navigator)).pop();
+    expect(ModalRoute.of(tester.element(find.text('יעדי תזונה')))!.settings.name, HealthRoutes.targets);
+    await tester.ensureVisible(find.bySemanticsIdentifier('health-open-telegram'));
     await tester.pumpAndSettle();
-
-    await tester.tap(find.bySemanticsIdentifier('health-open-library'));
-    await tester.pumpAndSettle();
-    expect(find.widgetWithText(AppBar, 'ספרייה'), findsOneWidget);
-    expect(
-      ModalRoute.of(
-        tester.element(find.widgetWithText(AppBar, 'ספרייה')),
-      )!.settings.name,
-      HealthRoutes.library,
-    );
-
-    tester.state<NavigatorState>(find.byType(Navigator)).pop();
-    await tester.pumpAndSettle();
-
     await tester.tap(find.bySemanticsIdentifier('health-open-telegram'));
     await tester.pumpAndSettle();
-    expect(find.widgetWithText(AppBar, 'Telegram'), findsOneWidget);
-    expect(
-      ModalRoute.of(
-        tester.element(find.widgetWithText(AppBar, 'Telegram')),
-      )!.settings.name,
-      HealthRoutes.telegram,
-    );
+    expect(ModalRoute.of(tester.element(find.widgetWithText(AppBar, 'Telegram')))!.settings.name, HealthRoutes.telegram);
+  });
+
+  testWidgets('a failed load offers retry', (tester) async {
+    await tester.pumpWidget(_app(fail: true));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('אין חיבור לשרת'), findsOneWidget);
+  });
+
+  testWidgets('refresh reloads the data', (tester) async {
+    _loads = 0;
+    await tester.pumpWidget(_app(withData: true));
+    await tester.pumpAndSettle();
+    final before = _loads;
+    await tester.tap(find.byTooltip('רענון'));
+    await tester.pumpAndSettle();
+    expect(_loads, greaterThan(before));
   });
 }
 
-Widget _app() {
+var _loads = 0;
+
+Widget _app({bool withData = false, bool fail = false}) {
   final session = Session.fromJson({
     'access_token': 'test-token',
     'token_type': 'bearer',
@@ -102,7 +114,15 @@ Widget _app() {
         ),
       ),
       healthOpenDraftsProvider.overrideWith((ref) async => const []),
-      healthFoodsProvider.overrideWith((ref) async => const []),
+      healthFoodsProvider.overrideWith((ref) async => withData ? [food('אורז לבן מבושל עם שם ארוך במיוחד')] : const []),
+      healthMealsProvider.overrideWith((ref, range) async {
+        _loads++;
+        if (fail) throw Exception('ClientException: Failed to fetch');
+        return withData ? [meal(healthTodayIso(), 500, 30)] : const [];
+      }),
+      healthTargetsProvider.overrideWith((ref) async => withData ? [target('2020-01-01', 2000, 120)] : const []),
+      healthPreferencesProvider.overrideWith((ref) async => const HealthPreferences()),
+      healthAiAvailableProvider.overrideWith((ref) async => true),
       healthPackagesProvider.overrideWith((ref) async => const []),
       healthTelegramStatusProvider.overrideWith(
         (ref) async => {'linked': false, 'enabled': false},

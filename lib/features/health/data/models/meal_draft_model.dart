@@ -184,6 +184,8 @@ class MealDraftItem {
     return {
       'id': id,
       'text': name,
+      'match_stage': matchStage,
+      'confidence': confidence,
       'name': name,
       'brand': brand,
       'food_item_id': foodItemId,
@@ -244,7 +246,13 @@ class MealDraft {
     this.blockReason,
     this.matchedPackageId,
     this.items = const [],
+    this.source = 'manual',
+    this.replacesMealLogId,
   });
+
+  final String source;
+  final String? replacesMealLogId;
+  bool get isEdit => replacesMealLogId != null;
 
   final String id;
   final String status;
@@ -273,6 +281,8 @@ class MealDraft {
       canCommit: json['can_commit'] as bool? ?? false,
       blockReason: json['block_reason'] as String?,
       matchedPackageId: json['matched_package_id'] as String?,
+      source: json['source'] as String? ?? 'manual',
+      replacesMealLogId: json['replaces_meal_log_id'] as String?,
       items: rawItems is List
           ? rawItems
               .map((item) => MealDraftItem.fromJson(

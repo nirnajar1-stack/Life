@@ -3,11 +3,15 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../../core/auth/auth_providers.dart';
 import '../../../../core/supabase/supabase_providers.dart';
 import '../../data/models/food_item_model.dart';
+import '../../data/models/health_extras.dart';
 import '../../data/models/health_today_summary.dart';
 import '../../data/models/meal_draft_model.dart';
+import '../../data/models/meal_log_model.dart';
 import '../../data/models/meal_package_model.dart';
 import '../../data/models/nutrition_target_model.dart';
 import '../../data/repositories/health_repository.dart';
+import '../health_analytics.dart';
+import '../health_day.dart';
 import '../quick_add_ranker.dart';
 
 final healthRepositoryProvider = Provider<HealthRepository>((ref) {
@@ -42,7 +46,7 @@ final healthQuickAddItemsProvider =
     Provider<AsyncValue<List<QuickAddItem>>>((ref) {
   final foods = ref.watch(healthFoodsProvider);
   final packages = ref.watch(healthPackagesProvider);
-  if (foods.isLoading || packages.isLoading) {
+  if ((foods.isLoading && !foods.hasValue) || (packages.isLoading && !packages.hasValue)) {
     return const AsyncLoading();
   }
   if (foods.hasError) {
@@ -70,6 +74,46 @@ final healthTelegramStatusProvider =
   return ref.watch(healthRepositoryProvider).telegramStatus();
 });
 
+typedef HealthRange = ({String from, String to});
+
+final healthMealsProvider =
+    FutureProvider.family<List<MealLog>, HealthRange>((ref, range) async {
+  if (ref.watch(currentAuthSessionProvider) == null) return const [];
+  return ref.watch(healthRepositoryProvider).fetchMeals(range.from, range.to);
+});
+
+final healthTargetsProvider = FutureProvider<List<NutritionTarget>>((ref) async {
+  if (ref.watch(currentAuthSessionProvider) == null) return const [];
+  return ref.watch(healthRepositoryProvider).fetchTargets();
+});
+
+final healthPreferencesProvider = FutureProvider<HealthPreferences>((ref) async {
+  if (ref.watch(currentAuthSessionProvider) == null) return const HealthPreferences();
+  return ref.watch(healthRepositoryProvider).fetchPreferences();
+});
+
+/// Whether the server can read photos and labels. Hidden until confirmed.
+final healthAiAvailableProvider = FutureProvider<bool>((ref) async {
+  if (ref.watch(currentAuthSessionProvider) == null) return false;
+  try {
+    return await ref.watch(healthRepositoryProvider).fetchAiAvailable();
+  } catch (_) {
+    return false;
+  }
+});
+
+/// One entry per calendar day, each with the target that applied then.
+final healthDaysProvider =
+    Provider.family<AsyncValue<List<DayStats>>, HealthRange>((ref, range) {
+  final meals = ref.watch(healthMealsProvider(range));
+  final targets = ref.watch(healthTargetsProvider);
+  for (final v in <AsyncValue<Object>>[meals, targets]) {
+    if (v.hasError && !v.isLoading) return AsyncError(v.error!, v.stackTrace!);
+  }
+  if (!meals.hasValue || !targets.hasValue) return const AsyncLoading();
+  return AsyncData(dayStats(meals.requireValue, targets.requireValue, range.from, range.to));
+});
+
 final healthActionsProvider = Provider<HealthActions>((ref) {
   return HealthActions(ref);
 });
@@ -81,20 +125,83 @@ class HealthActions {
 
   HealthRepository get _repo => _ref.read(healthRepositoryProvider);
 
-  Future<void> quickAdd(QuickAddItem item) async {
+  HealthRepository get repo => _repo;
+
+  Future<String> quickAdd(QuickAddItem item, {DateTime? eatenAt, String? mealType}) async {
+    final type = mealType ?? healthMealTypeAt(eatenAt ?? DateTime.now());
+    final String id;
     if (item.kind == QuickAddKind.food) {
-      await _repo.quickAddFood(item.id);
+      final foods = _ref.read(healthFoodsProvider).valueOrNull ?? const <FoodItem>[];
+      final food = foods.where((f) => f.id == item.id).firstOrNull;
+      id = await _repo.quickAddFood(item.id,
+          quantity: food == null ? 1 : food.usualAmount / food.servingAmount,
+          eatenAt: eatenAt,
+          mealType: type);
     } else {
-      await _repo.quickAddPackage(item.id);
+      id = await _repo.quickAddPackage(item.id, eatenAt: eatenAt, mealType: mealType);
     }
-    await reloadHealth();
+    await _refresh();
+    return id;
   }
+
+  /// The write already succeeded, so a failed refresh must not report failure.
+  Future<void> _refresh() async {
+    try {
+      await reloadHealth();
+    } catch (_) {}
+  }
+
+  void retry() {
+    _ref.invalidate(healthPreferencesProvider);
+    _ref.invalidate(healthAiAvailableProvider);
+    _refresh();
+  }
+
+  /// Logs a copy of a past meal in one step. Returns the new meal's id.
+  Future<String> repeatMeal(String mealId, {DateTime? eatenAt}) async {
+    final draft = await _repo.draftFromMeal(mealId, edit: false, eatenAt: eatenAt ?? DateTime.now());
+    try {
+      return (await commitDraft(draft.id)).mealLogId;
+    } catch (_) {
+      await discardDraft(draft.id).catchError((_) {});
+      rethrow;
+    }
+  }
+
+  Future<void> deleteMeal(String id) async {
+    await _repo.deleteMeal(id);
+    await _refresh();
+  }
+
+  Future<void> setFoodFavorite(FoodItem food) async {
+    await _repo.setFoodFavorite(food.id, !food.isFavorite);
+    _ref.invalidate(healthFoodsProvider);
+    await _ref.read(healthFoodsProvider.future);
+  }
+
+  Future<void> savePreferences(HealthPreferences prefs) async {
+    await _repo.savePreferences(prefs);
+    _ref.invalidate(healthPreferencesProvider);
+    await _ref.read(healthPreferencesProvider.future);
+  }
+
+  Future<MealDraft> createDraft({
+    String? name,
+    List<MealDraftItem> items = const [],
+    String? packageId,
+    DateTime? eatenAt,
+    String? mealType,
+  }) =>
+      _repo.createDraft(
+          name: name, items: items, packageId: packageId, eatenAt: eatenAt, mealType: mealType);
 
   Future<void> reloadHealth() async {
     _ref.invalidate(healthTodayProvider);
     _ref.invalidate(healthFoodsProvider);
     _ref.invalidate(healthPackagesProvider);
     _ref.invalidate(healthOpenDraftsProvider);
+    _ref.invalidate(healthMealsProvider);
+    _ref.invalidate(healthTargetsProvider);
     await Future.wait([
       _ref.read(healthTodayProvider.future),
       _ref.read(healthFoodsProvider.future),
@@ -103,8 +210,9 @@ class HealthActions {
     ]);
   }
 
-  Future<MealIntakeResult> intakeFreeText(String rawText) {
-    return _repo.intakeFreeText(rawText);
+  Future<MealIntakeResult> intakeFreeText(String rawText,
+      {DateTime? eatenAt, String? mealType}) {
+    return _repo.intakeFreeText(rawText, eatenAt: eatenAt, mealType: mealType);
   }
 
   Future<MealDraft> readDraft(String draftId) {
@@ -129,7 +237,7 @@ class HealthActions {
 
   Future<void> discardDraft(String draftId) async {
     await _repo.discardDraft(draftId);
-    await reloadHealth();
+    _ref.invalidate(healthOpenDraftsProvider);
   }
 
   Future<MealCommitResult> commitDraft(
@@ -142,7 +250,7 @@ class HealthActions {
       saveItemIds: saveItemIds,
       acceptLinks: acceptLinks,
     );
-    await reloadHealth();
+    await _refresh();
     return result;
   }
 
@@ -157,25 +265,33 @@ class HealthActions {
     return _repo.linkSavedPackage(patternKey: patternKey, packageId: packageId);
   }
 
-  Future<void> saveFood(FoodItem food) async {
-    await _repo.saveFood(food);
-    await reloadHealth();
+  Future<FoodItem> saveFood(FoodItem food, {bool withConversions = false}) async {
+    final saved = await _repo.saveFood(food);
+    if (withConversions) await _repo.saveConversions(saved.id, food.conversions);
+    await _refresh();
+    return saved;
   }
 
-  Future<void> archiveFood(String id) async {
-    await _repo.archiveFood(id);
-    await reloadHealth();
+  Future<void> saveConversions(String foodId, List<FoodConversion> conversions) async {
+    await _repo.saveConversions(foodId, conversions);
+    await _refresh();
+  }
+
+  Future<void> archiveFood(String id, {bool archived = true}) async {
+    await _repo.archiveFood(id, archived: archived);
+    await _refresh();
   }
 
   Future<void> verifyFood(String id) async {
     await _repo.verifyFood(id);
-    await reloadHealth();
+    await _refresh();
   }
 
   Future<MealPackage> savePackage({
     String? packageId,
     required String name,
     String? mealType,
+    String? description,
     required bool isFavorite,
     required List<MealPackageItem> items,
     bool createFoods = false,
@@ -184,17 +300,18 @@ class HealthActions {
       packageId: packageId,
       name: name,
       mealType: mealType,
+      description: description,
       isFavorite: isFavorite,
       items: items,
       createFoods: createFoods,
     );
-    await reloadHealth();
+    await _refresh();
     return saved;
   }
 
-  Future<void> archivePackage(String id) async {
-    await _repo.archivePackage(id);
-    await reloadHealth();
+  Future<void> archivePackage(String id, {bool archived = true}) async {
+    await _repo.archivePackage(id, archived: archived);
+    await _refresh();
   }
 
   Future<Map<String, dynamic>> createTelegramLinkCode() async {
@@ -227,6 +344,55 @@ class HealthActions {
       fatG: fatG,
       fiberG: fiberG,
     );
-    await reloadHealth();
+    await _refresh();
   }
+}
+
+class ChatMessage {
+  const ChatMessage(this.text, {this.mine = false, this.draft});
+  final String text;
+  final bool mine;
+  final MealDraft? draft;
+}
+
+class ChatState {
+  const ChatState({this.messages = const [], this.busy = false, this.draftId, this.previous});
+  final List<ChatMessage> messages;
+  final bool busy;
+  final String? draftId;
+  final Map<String, dynamic>? previous;
+}
+
+final healthChatProvider = NotifierProvider<HealthChat, ChatState>(HealthChat.new);
+
+/// Conversation with the nutrition agent, kept while the app is open.
+class HealthChat extends Notifier<ChatState> {
+  @override
+  ChatState build() {
+    ref.watch(currentAuthSessionProvider.select((s) => s?.user.id));
+    return const ChatState();
+  }
+
+  Future<void> send(String text, String Function(Object) describe) async {
+    if (state.busy || text.trim().isEmpty) return;
+    final before = state;
+    final messages = [...before.messages, ChatMessage(text.trim(), mine: true)];
+    state = ChatState(messages: messages, busy: true, draftId: before.draftId, previous: before.previous);
+    try {
+      final r = await ref
+          .read(healthRepositoryProvider)
+          .askAgent(text.trim(), draftId: before.draftId, previous: before.previous);
+      if (r.draft != null) ref.invalidate(healthOpenDraftsProvider);
+      state = ChatState(
+        messages: [...messages, ChatMessage(r.text, draft: r.draft)],
+        draftId: r.draft?.id ?? before.draftId,
+        previous: r.intent ?? before.previous,
+      );
+    } catch (e) {
+      state = ChatState(
+          messages: [...messages, ChatMessage(describe(e))], draftId: before.draftId, previous: before.previous);
+    }
+  }
+
+  void clear() => state = const ChatState();
 }

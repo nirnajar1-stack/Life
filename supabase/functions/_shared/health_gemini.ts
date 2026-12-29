@@ -252,7 +252,7 @@ export function mockGeminiItems(text: string): GeminiItem[] {
   }, 12);
 }
 
-const RESPONSE_SCHEMA = {
+export const RESPONSE_SCHEMA = {
   type: "object",
   properties: {
     items: {

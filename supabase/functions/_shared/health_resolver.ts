@@ -6,6 +6,8 @@ export type CatalogFood = {
   serving_amount: number;
   serving_unit: string;
   archived: boolean;
+  default_amount?: number | null;
+  verified?: boolean;
 };
 
 export type CatalogConversion = {
@@ -174,6 +176,13 @@ function uniqueById<T extends { id: string }>(rows: T[]): T[] {
   return unique;
 }
 
+// Among several matches, a single verified food wins over estimates.
+function preferVerified(foods: CatalogFood[]): CatalogFood[] {
+  if (foods.length < 2) return foods;
+  const verified = foods.filter((food) => food.verified === true);
+  return verified.length === 1 ? verified : foods;
+}
+
 function matchIdentity(phrase: string, catalog: ResolverCatalog): IdentityMatch {
   const normalized = normalizeHealthText(phrase);
   if (!normalized) return { kind: "none" };
@@ -203,9 +212,9 @@ function matchIdentity(phrase: string, catalog: ResolverCatalog): IdentityMatch 
     return { kind: "food", food, stage: "alias", confidence: 0.95 };
   }
 
-  const exactFoods = activeFoods(catalog).filter((food) =>
+  const exactFoods = preferVerified(activeFoods(catalog).filter((food) =>
     normalizeHealthText(food.name) === normalized
-  );
+  ));
   if (exactFoods.length > 1) {
     return {
       kind: "ambiguous",
@@ -234,10 +243,10 @@ function matchIdentity(phrase: string, catalog: ResolverCatalog): IdentityMatch 
     }
   }
 
-  const containsFoods = activeFoods(catalog).filter((food) => {
+  const containsFoods = preferVerified(activeFoods(catalog).filter((food) => {
     const name = normalizeHealthText(food.name);
     return tokenPhraseIncludes(name, normalized) || tokenPhraseIncludes(normalized, name);
-  });
+  }));
   if (containsFoods.length > 1) {
     return {
       kind: "ambiguous",
@@ -275,7 +284,7 @@ function matchIdentity(phrase: string, catalog: ResolverCatalog): IdentityMatch 
   return { kind: "none" };
 }
 
-function hasConversion(
+export function hasConversion(
   catalog: ResolverCatalog,
   food: CatalogFood,
   unit: string,
@@ -298,7 +307,8 @@ function foodItem(
 ): ResolvedItem {
   const resolvedQuantity = quantity ?? 1;
   const servingUnit = unit ?? food.serving_unit;
-  const servingAmount = unit ? 1 : food.serving_amount;
+  const usual = quantity == null && food.default_amount ? Number(food.default_amount) : null;
+  const servingAmount = unit ? 1 : (usual ?? food.serving_amount);
   const convertible = hasConversion(catalog, food, servingUnit);
   return {
     name: food.name,
@@ -333,7 +343,7 @@ function unresolvedItem(
   };
 }
 
-function packageItems(mealPackage: CatalogPackage, stage: string): ResolvedItem[] {
+export function packageItems(mealPackage: CatalogPackage, stage: string): ResolvedItem[] {
   return mealPackage.items.map((item) => ({
     name: item.name,
     food_item_id: item.food_item_id,

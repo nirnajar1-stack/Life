@@ -1,245 +1,217 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:intl/intl.dart';
 
-import '../../../../core/layout/app_layout.dart';
 import '../../../../core/theme/app_theme.dart';
-import '../../../../core/widgets/app_feedback.dart';
+import '../../domain/health_day.dart';
 import '../../domain/providers/health_providers.dart';
-import '../health_format.dart';
 import '../health_routes.dart';
-import '../widgets/health_add_food_sheet.dart';
 import '../widgets/health_auth_gate.dart';
-import '../widgets/health_free_text_bar.dart';
-import '../widgets/health_quick_add_strip.dart';
-import '../widgets/meal_timeline.dart';
-import 'meal_draft_review_screen.dart';
+import '../widgets/health_ui.dart';
+import 'health_agent_screen.dart';
+import 'health_dashboard.dart';
+import 'health_diary.dart';
+import 'health_insights.dart';
+import 'health_library_screen.dart';
+import 'health_log.dart';
 
-class HealthTodayScreen extends ConsumerWidget {
-  const HealthTodayScreen({super.key});
+enum HealthArea {
+  today(HealthRoutes.today, 'היום', 'היום', Icons.donut_large_outlined),
+  diary(HealthRoutes.diary, 'יומן', 'יומן תזונה', Icons.calendar_month_outlined),
+  log(HealthRoutes.log, 'תיעוד', 'תיעוד ארוחה', Icons.add_circle),
+  insights(HealthRoutes.insights, 'תובנות', 'תובנות ואנליטיקה', Icons.insights_outlined),
+  library(HealthRoutes.library, 'ספרייה', 'ספריית מזונות', Icons.menu_book_outlined);
 
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    return HealthAuthGate(
-      child: Scaffold(
-        backgroundColor: AppColors.surface,
-        appBar: AppBar(
-          title: const Text('היום'),
-          actions: [
-            Semantics(
-              identifier: 'health-open-library',
-              button: true,
-              child: TextButton(
-                onPressed: () =>
-                    Navigator.of(context).pushNamed(HealthRoutes.library),
-                child: const Text('ספרייה'),
-              ),
-            ),
-            Semantics(
-              identifier: 'health-open-telegram',
-              button: true,
-              child: TextButton(
-                onPressed: () =>
-                    Navigator.of(context).pushNamed(HealthRoutes.telegram),
-                child: const Text('Telegram'),
-              ),
-            ),
-            Semantics(
-              identifier: 'health-open-targets',
-              button: true,
-              child: TextButton(
-                onPressed: () =>
-                    Navigator.of(context).pushNamed(HealthRoutes.targets),
-                child: const Text('יעדים'),
-              ),
-            ),
-          ],
-        ),
-        body: const _HealthTodayBody(),
-      ),
-    );
-  }
+  const HealthArea(this.route, this.short, this.title, this.icon);
+  final String route, short, title;
+  final IconData icon;
+
+  static HealthArea forRoute(String? route) =>
+      values.firstWhere((a) => a.route == route, orElse: () => today);
 }
 
-class _HealthTodayBody extends ConsumerWidget {
-  const _HealthTodayBody();
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final todayAsync = ref.watch(healthTodayProvider);
-    return todayAsync.when(
-      loading: () => const Center(child: CircularProgressIndicator()),
-      error: (error, _) => AppErrorState(
-        title: 'לא ניתן לטעון את היום',
-        error: error,
-        onRetry: () => ref.read(healthActionsProvider).reloadHealth(),
-      ),
-      data: (today) {
-        if (today == null) return const SizedBox.shrink();
-        final date = DateTime.parse(today.day);
-        final header = DateFormat('EEEE, d בMMMM', 'he').format(date);
-        final target = today.target;
-        final openDrafts =
-            ref.watch(healthOpenDraftsProvider).valueOrNull ?? const [];
-        return AppLayout.constrain(
-          context: context,
-          child: ListView(
-            padding: AppLayout.pagePadding,
-            children: [
-              Text(
-                header,
-                key: const Key('health-day-header'),
-                style:
-                    const TextStyle(fontWeight: FontWeight.w800, fontSize: 22),
-              ),
-              const SizedBox(height: 16),
-              Row(
-                children: [
-                  Expanded(
-                    child: _Kpi(
-                      label: 'קלוריות',
-                      value: healthKcal(today.calories),
-                      target: target == null
-                          ? null
-                          : healthKcal(target.caloriesTarget),
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: _Kpi(
-                      label: 'חלבון',
-                      value: '${healthGrams(today.proteinG)}g',
-                      target: target == null
-                          ? null
-                          : '${healthGrams(target.proteinTargetG)}g',
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 12),
-              SoftCard(
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text('סיבים ${healthLtr('${healthGrams(today.fiberG)}g')}'),
-                    const SizedBox(height: 4),
-                    Text(
-                      'פחמימות ${healthLtr('${healthGrams(today.carbsG)}g')} · שומן ${healthLtr('${healthGrams(today.fatG)}g')}',
-                      style: const TextStyle(color: AppColors.muted),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 12),
-              SoftCard(
-                padding: const EdgeInsets.all(16),
-                child: target == null
-                    ? TextButton(
-                        onPressed: () => Navigator.of(context)
-                            .pushNamed(HealthRoutes.targets),
-                        child: const Text('הגדרת יעדים'),
-                      )
-                    : Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Text(
-                            'נשאר להיום',
-                            style: TextStyle(fontWeight: FontWeight.w800),
-                          ),
-                          const SizedBox(height: 6),
-                          Text(
-                            healthLtr(
-                              '${healthKcalLabel(today.remainingCalories ?? 0)} · ${healthGrams(today.remainingProteinG ?? 0)}g חלבון',
-                            ),
-                            key: const Key('health-remaining'),
-                          ),
-                        ],
-                      ),
-              ),
-              const SizedBox(height: 16),
-              const HealthFreeTextBar(),
-              if (openDrafts.isNotEmpty) ...[
-                const SizedBox(height: 12),
-                Semantics(
-                  identifier: 'health-open-draft',
-                  button: true,
-                  child: OutlinedButton(
-                    key: const Key('health-open-draft'),
-                    onPressed: () async {
-                      final draft = await ref
-                          .read(healthActionsProvider)
-                          .readDraft(openDrafts.first.id);
-                      if (!context.mounted) return;
-                      await Navigator.of(context).push(
-                        MaterialPageRoute(
-                          builder: (_) => MealDraftReviewScreen(draft: draft),
-                        ),
-                      );
-                      await ref.read(healthActionsProvider).reloadHealth();
-                    },
-                    child: Text('יש טיוטה פתוחה: ${openDrafts.first.name}'),
-                  ),
-                ),
-              ],
-              const SizedBox(height: 16),
-              const Text(
-                'הוספה מהירה',
-                style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
-              ),
-              const SizedBox(height: 8),
-              const HealthQuickAddStrip(),
-              const SizedBox(height: 16),
-              const Text(
-                'ארוחות היום',
-                style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
-              ),
-              MealTimeline(meals: today.meals),
-              const SizedBox(height: 16),
-              Semantics(
-                identifier: 'health-add-food',
-                button: true,
-                child: FilledButton(
-                  onPressed: () => showHealthAddFoodSheet(context),
-                  child: const Text('+ הוסף אוכל'),
-                ),
-              ),
-            ],
-          ),
-        );
-      },
-    );
-  }
+/// Navigation shared by the five areas.
+class HealthNav {
+  const HealthNav({required this.open, required this.log, required this.diary});
+  final ValueChanged<HealthArea> open;
+  final void Function(String day, [String? mealType]) log;
+  final ValueChanged<String> diary;
 }
 
-class _Kpi extends StatelessWidget {
-  const _Kpi({
-    required this.label,
-    required this.value,
-    this.target,
-  });
+class HealthTodayScreen extends StatelessWidget {
+  const HealthTodayScreen({super.key, this.initial = HealthArea.today});
+  final HealthArea initial;
 
-  final String label;
-  final String value;
-  final String? target;
+  @override
+  Widget build(BuildContext context) =>
+      HealthAuthGate(child: HealthTheme(child: _Shell(initial)));
+}
+
+class _Shell extends ConsumerStatefulWidget {
+  const _Shell(this.initial);
+  final HealthArea initial;
+  @override
+  ConsumerState<_Shell> createState() => _ShellState();
+}
+
+class _ShellState extends ConsumerState<_Shell> with WidgetsBindingObserver {
+  late var _area = widget.initial;
+  var _day = healthTodayIso();
+  String? _mealType;
+  var _diaryDay = healthTodayIso();
+  var _visit = 0;
+
+  late final _nav = HealthNav(
+    open: (a) => a == HealthArea.log ? _log(healthTodayIso()) : setState(() => _area = a),
+    log: _log,
+    diary: (d) => setState(() {
+      _diaryDay = d;
+      _visit++;
+      _area = HealthArea.diary;
+    }),
+  );
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  /// Picks up meals logged from Telegram while the app was in the background.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) ref.read(healthActionsProvider).retry();
+  }
+
+  void _log(String day, [String? type]) => setState(() {
+        _day = day;
+        _mealType = type;
+        _visit++;
+        _area = HealthArea.log;
+      });
+
+  void _logged(String day) => setState(() {
+        if (day == healthTodayIso()) {
+          _area = HealthArea.today;
+        } else {
+          _diaryDay = day;
+          _visit++;
+          _area = HealthArea.diary;
+        }
+      });
+
+  Widget get _body => switch (_area) {
+        HealthArea.today => HealthDashboard(nav: _nav),
+        HealthArea.diary => HealthDiary(key: ValueKey(_visit), nav: _nav, initialDay: _diaryDay),
+        HealthArea.log => HealthLog(key: ValueKey(_visit), day: _day, mealType: _mealType, onSaved: _logged),
+        HealthArea.insights => HealthInsights(nav: _nav),
+        HealthArea.library => const HealthLibraryScreen(),
+      };
 
   @override
   Widget build(BuildContext context) {
-    return SoftCard(
-      padding: const EdgeInsets.all(16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(label, style: const TextStyle(color: AppColors.muted)),
-          Text(
-            value,
-            key: Key('health-kpi-$label'),
-            style: const TextStyle(fontSize: 32, fontWeight: FontWeight.w800),
+    final wide = MediaQuery.sizeOf(context).width >= 900;
+    final content = AnimatedSwitcher(
+      duration: MediaQuery.disableAnimationsOf(context) ? Duration.zero : const Duration(milliseconds: 180),
+      child: SizedBox.expand(key: ValueKey(_area), child: _body),
+    );
+    return Scaffold(
+      backgroundColor: AppColors.surface,
+      appBar: AppBar(
+        backgroundColor: AppColors.surface,
+        title: Text(wide ? 'בריאות ותזונה · ${_area.title}' : (_area == HealthArea.today ? 'בריאות' : _area.title),
+            style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
+        actions: [
+          IconButton(
+            tooltip: 'רענון',
+            onPressed: () => ref.read(healthActionsProvider).retry(),
+            icon: const Icon(Icons.refresh),
           ),
-          if (target != null)
-            Text('יעד $target', style: const TextStyle(color: AppColors.muted)),
+          if (!wide) Semantics(
+            identifier: 'health-open-agent',
+            child: IconButton(
+              tooltip: 'עוזר התזונה',
+              onPressed: () => openAgent(context),
+              icon: const Icon(Icons.chat_bubble_outline),
+            ),
+          ),
+          if (!wide) Semantics(
+            identifier: 'health-open-targets',
+            child: IconButton(
+              tooltip: 'יעדים והגדרות',
+              onPressed: () => Navigator.of(context).pushNamed(HealthRoutes.targets),
+              icon: const Icon(Icons.tune),
+            ),
+          ),
+          const SizedBox(width: 4),
         ],
       ),
+      bottomNavigationBar: wide
+          ? null
+          : NavigationBar(
+              height: 66,
+              backgroundColor: AppColors.card,
+              indicatorColor: HealthColors.mint,
+              selectedIndex: _area.index,
+              onDestinationSelected: (i) => _nav.open(HealthArea.values[i]),
+              destinations: [
+                for (final a in HealthArea.values)
+                  NavigationDestination(
+                    key: Key('health-nav-${a.name}'),
+                    icon: a == HealthArea.log ? Icon(a.icon, size: 32, color: HealthColors.green) : Icon(a.icon, color: HealthColors.muted),
+                    selectedIcon: Icon(a.icon, size: a == HealthArea.log ? 32 : 24, color: HealthColors.green),
+                    label: a.short,
+                  ),
+              ],
+            ),
+      body: !wide
+          ? content
+          : Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              SizedBox(
+                width: 240,
+                child: Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: HGap(gap: 4, children: [
+                    for (final a in HealthArea.values)
+                      Semantics(
+                        identifier: 'health-open-${a.name}',
+                        selected: a == _area,
+                        child: ListTile(
+                          key: Key('health-nav-${a.name}'),
+                          selected: a == _area,
+                          selectedTileColor: HealthColors.mint,
+                          selectedColor: HealthColors.green,
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                          leading: Icon(a.icon),
+                          title: Text(a.title,
+                              style: TextStyle(fontWeight: a == _area ? FontWeight.w700 : FontWeight.w500)),
+                          onTap: () => _nav.open(a),
+                        ),
+                      ),
+                    const Divider(height: 20),
+                    Semantics(identifier: 'health-open-agent', child: ListTile(
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                      leading: const Icon(Icons.chat_bubble_outline),
+                      title: const Text('עוזר התזונה'),
+                      onTap: () => openAgent(context),
+                    )),
+                    Semantics(identifier: 'health-open-targets', child: ListTile(
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                      leading: const Icon(Icons.tune),
+                      title: const Text('יעדים והגדרות'),
+                      onTap: () => Navigator.of(context).pushNamed(HealthRoutes.targets),
+                    )),
+                  ]),
+                ),
+              ),
+              const VerticalDivider(width: 1),
+              Expanded(child: content),
+            ]),
     );
   }
 }
