@@ -252,11 +252,11 @@ class _HealthLogState extends ConsumerState<HealthLog> {
     final methods = [
       ('library', Icons.menu_book_outlined, 'מהספרייה', _library),
       ('package', Icons.lunch_dining_outlined, 'ארוחה קבועה', _package),
-      ('duplicate', Icons.copy_outlined, 'שכפול ארוחה', () => _duplicate()),
+      ('duplicate', Icons.copy_outlined, 'שכפול', () => _duplicate()),
       ('manual', Icons.edit_note, 'הזנה ידנית', _manual),
-      if (ai) ('photo', Icons.photo_camera_outlined, 'צילום ארוחה', _mealPhoto),
+      if (ai) ('photo', Icons.photo_camera_outlined, 'צילום', _mealPhoto),
       ('barcode', Icons.qr_code_scanner, 'ברקוד', _barcode),
-      if (ai) ('label', Icons.receipt_long_outlined, 'תווית תזונתית', _label),
+      if (ai) ('label', Icons.receipt_long_outlined, 'תווית', _label),
     ];
 
     final dayLabel = _day == healthTodayIso() ? 'היום' : healthShortDate(_day);
@@ -316,7 +316,7 @@ class _HealthLogState extends ConsumerState<HealthLog> {
             onSubmitted: (_) => _submit(),
             decoration: InputDecoration(
                 contentPadding: const EdgeInsets.all(14),
-                hintText: _listening ? 'מקשיב… ספרו מה אכלתם' : 'מה אכלתם? למשל: 150 גרם עוף ואורז'),
+                hintText: _listening ? 'מקשיב… ספרו מה אכלתם' : (wide ? 'מה אכלתם? למשל: 150 גרם עוף ואורז' : 'מה אכלתם?')),
           ),
         ),
         if (HealthDevice.canListen) ...[
@@ -349,16 +349,20 @@ class _HealthLogState extends ConsumerState<HealthLog> {
     ]);
 
     final grid = LayoutBuilder(builder: (context, c) {
-      final per = c.maxWidth > 560 ? 4 : 3;
-      final w = (c.maxWidth - 8 * (per - 1)) / per;
+      final per = c.maxWidth > 560 || methods.length > 6 ? 4 : 3;
+      final last = methods.length % per;
+      double width(int i) {
+        final n = last > 0 && i >= methods.length - last ? last : per;
+        return (c.maxWidth - 8 * (n - 1)) / n - 0.01;
+      }
       return Wrap(spacing: 8, runSpacing: 8, children: [
-        for (final m in methods)
+        for (final (i, m) in methods.indexed)
           SizedBox(
-            width: w,
-            height: 84,
+            width: width(i),
+            height: 80,
             child: HCard(
               key: Key('health-method-${m.$1}'),
-              padding: const EdgeInsets.all(8),
+              padding: const EdgeInsets.all(6),
               onTap: idle ? m.$4 : null,
               child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
                 Icon(m.$2, color: HealthColors.green, size: 24),

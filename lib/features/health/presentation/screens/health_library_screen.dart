@@ -126,16 +126,18 @@ class _HealthLibraryScreenState extends ConsumerState<HealthLibraryScreen> {
         ? HAsync<List<MealPackage>>(ref.watch(healthPackagesProvider), onRetry: retry, builder: (p) => _packageList(controls, p))
         : HAsync<List<FoodItem>>(ref.watch(healthFoodsProvider), onRetry: retry, builder: (f) => _foodList(controls, f));
     if (!_phone) return body;
-    return Scaffold(
-      backgroundColor: Colors.transparent,
-      floatingActionButton: FloatingActionButton.extended(
-        key: const Key('health-library-new'),
-        onPressed: _create,
-        icon: const Icon(Icons.add),
-        label: Text(_packages ? 'ארוחה חדשה' : 'מזון חדש'),
+    return Column(children: [
+      Expanded(child: body),
+      HBottomBar(
+        inset: false,
+        child: FilledButton.icon(
+          key: const Key('health-library-new'),
+          onPressed: _create,
+          icon: const Icon(Icons.add),
+          label: Text(_packages ? 'ארוחה חדשה' : 'מזון חדש'),
+        ),
       ),
-      body: body,
-    );
+    ]);
   }
 
   Widget _grid(List<Widget> tiles) => LayoutBuilder(builder: (_, c) {
@@ -145,7 +147,7 @@ class _HealthLibraryScreenState extends ConsumerState<HealthLibraryScreen> {
       });
 
   Widget _page(List<Widget> children) => SingleChildScrollView(
-        padding: EdgeInsets.fromLTRB(14, 8, 14, _phone ? 96 : 32),
+        padding: const EdgeInsets.fromLTRB(14, 8, 14, 24),
         child: Center(
             child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 1100), child: HGap(children: children))),
       );
@@ -254,7 +256,6 @@ class _HealthLibraryScreenState extends ConsumerState<HealthLibraryScreen> {
     }
     String label(_Filter f) => switch (f) {
           _Filter.unverified when unverified > 0 => '${f.label} ($unverified)',
-          _Filter.duplicates when dupes.isNotEmpty => '${f.label} (${dupes.length})',
           _ => f.label,
         };
     return _page([
@@ -264,17 +265,21 @@ class _HealthLibraryScreenState extends ConsumerState<HealthLibraryScreen> {
             warn: true,
             icon: Icons.content_copy_outlined,
             action: TextButton(onPressed: () => setState(() => _filter = _Filter.duplicates), child: const Text('בדיקה'))),
-      HChipRow([for (final f in _Filter.values) HChip(label(f), selected: f == _filter, onTap: () => setState(() {
+      if (_filter != _Filter.duplicates)
+        HChipRow([for (final f in _Filter.values) if (f != _Filter.duplicates || dupes.isEmpty) HChip(label(f), selected: f == _filter, onTap: () => setState(() {
             _filter = f;
             _limit = 40;
           }))]),
       if (_filter == _Filter.duplicates) ...[
+        Row(children: [
+          const Expanded(child: Text('כפילויות אפשריות', style: hTitle)),
+          TextButton(onPressed: () => setState(() => _filter = _Filter.all), child: const Text('חזרה לכל המזונות')),
+        ]),
         if (dupes.isEmpty) const AppEmptyState(icon: Icons.done_all, title: 'לא נמצאו כפילויות'),
+        if (dupes.isNotEmpty) const Text('בחרו מה להשאיר. הכפילות תועבר לארכיון, וארוחות שתועדו יישמרו.', style: hMuted),
         for (final d in dupes)
           HCard(
-            title: 'ייתכן שזה אותו מזון',
             child: HGap(gap: 8, children: [
-              const Text('בחרו מה להשאיר. הכפילות תועבר לארכיון, וארוחות שתועדו יישמרו.', style: hMuted),
               for (final (f, other) in d.$1.usageCount >= d.$2.usageCount ? [(d.$1, d.$2), (d.$2, d.$1)] : [(d.$2, d.$1), (d.$1, d.$2)])
                 ListTile(
                   contentPadding: EdgeInsets.zero,

@@ -244,24 +244,34 @@ class HTag extends StatelessWidget {
       );
 }
 
+/// A plain pill. Material chips can clip Hebrew labels on the web.
 class HChip extends StatelessWidget {
-  const HChip(this.label, {super.key, required this.selected, required this.onTap});
+  const HChip(this.label, {super.key, this.selected = false, required this.onTap, this.tinted = false});
   final String label;
-  final bool selected;
+  final bool selected, tinted;
   final VoidCallback onTap;
   @override
-  Widget build(BuildContext context) => ChoiceChip(
-        showCheckmark: false,
+  Widget build(BuildContext context) => Semantics(
+        button: true,
         selected: selected,
-        onSelected: (_) => onTap(),
-        selectedColor: HealthColors.green,
-        backgroundColor: Colors.white,
-        side: BorderSide(color: selected ? HealthColors.green : AppColors.line),
-        label: Text(label,
-            style: TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.w600,
-                color: selected ? Colors.white : AppColors.ink)),
+        child: Material(
+          color: selected ? HealthColors.green : tinted ? HealthColors.mint : Colors.white,
+          shape: StadiumBorder(
+              side: BorderSide(color: selected ? HealthColors.green : tinted ? HealthColors.mint : const Color(0xFFD9D3C8))),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: onTap,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+              child: Text(label,
+                  style: TextStyle(
+                      fontSize: 13.5,
+                      height: 1.3,
+                      fontWeight: FontWeight.w600,
+                      color: selected ? Colors.white : tinted ? HealthColors.green : AppColors.ink)),
+            ),
+          ),
+        ),
       );
 }
 

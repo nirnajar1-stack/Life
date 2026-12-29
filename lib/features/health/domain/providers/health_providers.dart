@@ -147,7 +147,7 @@ class HealthActions {
   /// The write already succeeded, so a failed refresh must not report failure.
   Future<void> _refresh() async {
     try {
-      await _refresh();
+      await reloadHealth();
     } catch (_) {}
   }
 

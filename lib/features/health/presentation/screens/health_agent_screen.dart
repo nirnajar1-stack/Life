@@ -165,7 +165,7 @@ class _HealthAgentScreenState extends ConsumerState<HealthAgentScreen> {
               final q = await hSheet<String>(
                   context,
                   'שאלות לדוגמה',
-                  (ctx) => HChips([for (final s in _starters) ActionChip(label: Text(s), onPressed: () => Navigator.pop(ctx, s))]));
+                  (ctx) => HChips([for (final s in _starters) HChip(s, onTap: () => Navigator.pop(ctx, s))]));
               if (q != null && mounted) _send(q);
             },
           ),
@@ -197,12 +197,7 @@ class _HealthAgentScreenState extends ConsumerState<HealthAgentScreen> {
                     itemCount: next.length,
                     separatorBuilder: (_, __) => const SizedBox(width: 6),
                     itemBuilder: (_, i) => Center(
-                      child: ActionChip(
-                        backgroundColor: HealthColors.mint,
-                        side: BorderSide.none,
-                        label: Text(next[i], style: const TextStyle(color: HealthColors.green, fontWeight: FontWeight.w600)),
-                        onPressed: () => _send(next[i]),
-                      ),
+                      child: HChip(next[i], tinted: true, onTap: () => _send(next[i])),
                     ),
                   ),
                 ),

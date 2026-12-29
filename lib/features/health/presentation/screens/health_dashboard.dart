@@ -113,6 +113,8 @@ class _HealthDashboardState extends ConsumerState<HealthDashboard> {
                       compact: true,
                       icon: Icons.restaurant_outlined,
                       title: isToday ? 'עוד לא תועדו ארוחות היום' : 'אין תיעוד ביום הזה',
+                      actionLabel: phone && isToday ? 'תיעוד ארוחה' : null,
+                      onAction: phone && isToday ? () => widget.nav.log(_day) : null,
                     ),
             );
             final quick = _QuickAdd(day: _day, onLibrary: () => widget.nav.open(HealthArea.library));
@@ -129,7 +131,8 @@ class _HealthDashboardState extends ConsumerState<HealthDashboard> {
           },
         ),
       ),
-      if (phone)
+      // Today the center tab already opens logging within thumb reach.
+      if (phone && !isToday)
         Padding(
           padding: const EdgeInsets.fromLTRB(14, 6, 14, 10),
           child: SizedBox(width: double.infinity, child: cta),
@@ -220,7 +223,7 @@ class _Summary extends StatelessWidget {
         Padding(
           padding: const EdgeInsets.all(16),
           child: HGap(gap: 12, children: [
-            if (rest.isNotEmpty)
+            if (rest.isNotEmpty && (day.logged || day.target != null))
               LayoutBuilder(builder: (_, c) {
                 final per = rest.length == 1 ? 1 : (c.maxWidth > 560 ? rest.length.clamp(2, 4) : 2);
                 final w = (c.maxWidth - 16 * (per - 1)) / per;
@@ -228,7 +231,7 @@ class _Summary extends StatelessWidget {
                   for (final m in rest) SizedBox(width: w, child: _MetricRow(m, day)),
                 ]);
               }),
-            if (prefs.secondary.isNotEmpty)
+            if (prefs.secondary.isNotEmpty && (day.logged || day.target != null))
               Wrap(spacing: 14, runSpacing: 4, children: [
                 for (final m in prefs.secondary) _Mini(m, day),
               ]),
@@ -328,7 +331,7 @@ class _QuickAdd extends ConsumerWidget {
             itemBuilder: (_, i) {
               final e = entries[i];
               return SizedBox(
-                width: 196,
+                width: 210,
                 child: Semantics(
                   button: true,
                   label: 'הוספת ${e.$1}',

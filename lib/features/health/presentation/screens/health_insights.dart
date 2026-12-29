@@ -217,7 +217,7 @@ class _HealthInsightsState extends ConsumerState<HealthInsights> {
                 final g = a.goals(x);
                 return HBarRow(
                   label: x.label,
-                  value: g.rate == null ? 'ללא יעד' : '${_pct(g.rate!)} · ${g.met.length}/${g.eligible} ימים',
+                  value: g.rate == null ? 'ללא יעד' : '${_pct(g.rate!)} · ${g.met.length} מתוך ${g.eligible}',
                   ratio: g.rate ?? 0,
                   color: HealthColors.of(x),
                   onTap: g.rate == null ? null : () => _days('ימים שבהם הושג יעד ${x.label}', g.met, x),
@@ -302,7 +302,7 @@ class _HealthInsightsState extends ConsumerState<HealthInsights> {
           child: Column(children: [
             HBarRow(
               label: 'תדירות תיעוד',
-              value: '${_pct(a.coverage)} · ${a.logged.length}/${a.days.length} ימים',
+              value: '${_pct(a.coverage)} · ${a.logged.length} מתוך ${a.days.length}',
               ratio: a.coverage,
               onTap: () => _days('ימים ללא תיעוד', a.days.where((d) => !d.logged).toList(), m),
             ),
@@ -472,6 +472,15 @@ class _TrendState extends State<_Trend> {
                                   ),
                                 ),
                               ),
+                            if (bars[i].value == null)
+                              Container(
+                                width: 6,
+                                height: 6,
+                                margin: const EdgeInsets.only(bottom: 3),
+                                decoration: BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    color: _sel == i ? AppColors.ink : const Color(0xFFB9B2A6)),
+                              ),
                             if (bars[i].target != null)
                               Positioned(
                                 left: 0,
@@ -504,8 +513,10 @@ class _TrendState extends State<_Trend> {
       ]),
       Wrap(spacing: 14, runSpacing: 4, children: [
         _legend(Container(width: 10, height: 10, color: HealthColors.of(m)), m.label),
-        _legend(Container(width: 14, height: 2, color: HealthColors.over), 'היעד שהיה בתוקף'),
-        _legend(Container(width: 10, height: 10, decoration: BoxDecoration(border: Border.all(color: HealthColors.muted))), 'רווח = אין תיעוד'),
+        if (bars.any((b) => b.target != null))
+          _legend(Container(width: 14, height: 2, color: HealthColors.over), 'היעד שהיה בתוקף'),
+        if (bars.any((b) => b.value == null))
+          _legend(const Icon(Icons.circle, size: 8, color: Color(0xFFB9B2A6)), 'אין תיעוד'),
       ]),
     ]);
   }

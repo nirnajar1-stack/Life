@@ -123,7 +123,7 @@ class _HealthDiaryState extends ConsumerState<HealthDiary> {
     final selected = days.firstWhere((d) => d.day == _day);
     final title = switch (_view) {
       _View.day => healthDayTitle(_day),
-      _View.week => '${healthShortDate(range.from)} – ${healthShortDate(range.to)}',
+      _View.week => '${healthShortDate(range.from)} עד ${healthShortDate(range.to)}',
       _View.month => DateFormat('MMMM y', 'he').format(healthDate(_day)),
     };
     final canNext = _view == _View.day ? _day != _today : range.to.compareTo(_today) < 0;
@@ -164,8 +164,10 @@ class _HealthDiaryState extends ConsumerState<HealthDiary> {
     return Column(children: [
       DaySwitcher(
         title: healthDayTitle(_day),
-        onPrev: () => _move(-1),
-        onNext: _day == _today ? null : () => _move(1),
+        onPrev: () => setState(() => _day = healthShift(_day, -7)),
+        onNext: _day == _today
+            ? null
+            : () => setState(() => _day = healthDaysBetween(_day, _today) > 7 ? healthShift(_day, 7) : _today),
         onPick: () async {
           final d = await hPickDay(context, _day);
           if (d != null && mounted) setState(() => _day = d);
@@ -267,9 +269,9 @@ class _HealthDiaryState extends ConsumerState<HealthDiary> {
             Text(d.logged ? healthKcalLabel(d.total.calories) : 'אין תיעוד', style: d.logged ? hBold : hMuted),
           ]),
           if (d.logged) ...[
-            if (t != null) ...[const SizedBox(height: 6), HBar(d.total.calories / t, height: 6)],
+            if (t != null) ...[const SizedBox(height: 6), HBar(d.total.calories / t, height: 6, color: d.total.calories > t * 1.1 ? HealthColors.over : HealthColors.green)],
             const SizedBox(height: 4),
-            Text('${d.meals.length} ארוחות · ${healthMacros(d.total)}', style: hMuted),
+            Text('${d.meals.length == 1 ? 'ארוחה אחת' : '${d.meals.length} ארוחות'} · חלבון ${healthG(d.total.protein)} · סיבים ${healthG(d.total.fiber)}', style: hMuted),
           ],
         ]),
       ),
@@ -340,7 +342,7 @@ class _HealthDiaryState extends ConsumerState<HealthDiary> {
     final names = foods.entries.toList()..sort((a, b) => a.value.compareTo(b.value));
     final List<MealLog> found = filterMeals(all, query: _query, mealType: _type, foodKey: _food);
     final filters = HCard(
-      title: 'סינון',
+      padding: const EdgeInsets.all(12),
       child: HGap(children: [
         HChipRow([
           HChip('הכול', selected: _type == null, onTap: () => setState(() => _type = null)),

@@ -70,7 +70,19 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining('אין חיבור לשרת'), findsOneWidget);
   });
+
+  testWidgets('refresh reloads the data', (tester) async {
+    _loads = 0;
+    await tester.pumpWidget(_app(withData: true));
+    await tester.pumpAndSettle();
+    final before = _loads;
+    await tester.tap(find.byTooltip('רענון'));
+    await tester.pumpAndSettle();
+    expect(_loads, greaterThan(before));
+  });
 }
+
+var _loads = 0;
 
 Widget _app({bool withData = false, bool fail = false}) {
   final session = Session.fromJson({
@@ -104,6 +116,7 @@ Widget _app({bool withData = false, bool fail = false}) {
       healthOpenDraftsProvider.overrideWith((ref) async => const []),
       healthFoodsProvider.overrideWith((ref) async => withData ? [food('אורז לבן מבושל עם שם ארוך במיוחד')] : const []),
       healthMealsProvider.overrideWith((ref, range) async {
+        _loads++;
         if (fail) throw Exception('ClientException: Failed to fetch');
         return withData ? [meal(healthTodayIso(), 500, 30)] : const [];
       }),

@@ -552,7 +552,7 @@ class _ItemCard extends StatelessWidget {
           Text(healthMacros(Nutrients.of((m) => item.value(m)!)), style: hMuted),
         ],
         if (item.candidates.isNotEmpty && !complete)
-          HChips([for (final c in item.candidates) ActionChip(label: Text(c.name), onPressed: () => onCandidate(c))]),
+          HChips([for (final c in item.candidates) HChip(c.name, tinted: true, onTap: () => onCandidate(c))]),
         Row(children: [
           if (complete) ...[
             IconButton(
