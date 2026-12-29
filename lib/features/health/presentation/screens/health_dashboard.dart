@@ -123,7 +123,8 @@ class _HealthDashboardState extends ConsumerState<HealthDashboard> {
               side: [if (!phone) cta, ...notes, quick],
               mobile: [
                 summary,
-                _QuickAdd(day: _day, strip: true, onLibrary: () => widget.nav.open(HealthArea.library)),
+                if (ref.watch(healthQuickAddItemsProvider).valueOrNull?.isNotEmpty ?? false)
+                  _QuickAdd(day: _day, strip: true, onLibrary: () => widget.nav.open(HealthArea.library)),
                 ...notes,
                 meals,
               ],

@@ -142,8 +142,16 @@ class _HealthLibraryScreenState extends ConsumerState<HealthLibraryScreen> {
 
   Widget _grid(List<Widget> tiles) => LayoutBuilder(builder: (_, c) {
         if (c.maxWidth < 820) return HGap(gap: 8, children: tiles);
-        final w = (c.maxWidth - 12) / 2;
-        return Wrap(spacing: 12, runSpacing: 10, children: [for (final t in tiles) SizedBox(width: w, child: t)]);
+        return HGap(gap: 10, children: [
+          for (var i = 0; i < tiles.length; i += 2)
+            IntrinsicHeight(
+              child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                Expanded(child: tiles[i]),
+                const SizedBox(width: 12),
+                Expanded(child: i + 1 < tiles.length ? tiles[i + 1] : const SizedBox()),
+              ]),
+            ),
+        ]);
       });
 
   Widget _page(List<Widget> children) => SingleChildScrollView(
@@ -277,19 +285,19 @@ class _HealthLibraryScreenState extends ConsumerState<HealthLibraryScreen> {
         ]),
         if (dupes.isEmpty) const AppEmptyState(icon: Icons.done_all, title: 'לא נמצאו כפילויות'),
         if (dupes.isNotEmpty) const Text('בחרו מה להשאיר. הכפילות תועבר לארכיון, וארוחות שתועדו יישמרו.', style: hMuted),
-        for (final d in dupes)
+        _grid([for (final d in dupes)
           HCard(
             child: HGap(gap: 8, children: [
               for (final (f, other) in d.$1.usageCount >= d.$2.usageCount ? [(d.$1, d.$2), (d.$2, d.$1)] : [(d.$2, d.$1), (d.$1, d.$2)])
                 ListTile(
                   contentPadding: EdgeInsets.zero,
                   title: Text(f.brand == null ? f.name : '${f.name} · ${f.brand}', style: hBold),
-                  subtitle: Text('${foodLine(f)} · ${f.usageCount} שימושים'),
+                  subtitle: Text('${foodLine(f)}\n${f.usageCount == 1 ? 'שימוש אחד' : '${f.usageCount} שימושים'}'),
                   onTap: () => _foodSheet(f),
                   trailing: OutlinedButton(onPressed: () => _archiveFood(other), child: const Text('להשאיר')),
                 ),
             ]),
-          ),
+          )]),
       ] else ...[
         Row(children: [
           Expanded(child: Text('${list.length} מזונות', style: hMuted)),

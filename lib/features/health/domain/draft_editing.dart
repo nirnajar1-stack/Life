@@ -196,3 +196,9 @@ extension DraftToPackage on MealDraftItem {
         valuesVerified: valuesVerified,
       );
 }
+
+/// Same generated title the server gives a draft.
+String autoMealTitle(List<MealDraftItem> items) {
+  final names = {for (final i in items) if (i.name.trim().isNotEmpty) i.name.trim()};
+  return names.take(3).join(', ') + (names.length > 3 ? ' ועוד ${names.length - 3}' : '');
+}

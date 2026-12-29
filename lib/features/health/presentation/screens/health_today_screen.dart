@@ -118,7 +118,7 @@ class _ShellState extends ConsumerState<_Shell> with WidgetsBindingObserver {
     final wide = MediaQuery.sizeOf(context).width >= 900;
     final content = AnimatedSwitcher(
       duration: MediaQuery.disableAnimationsOf(context) ? Duration.zero : const Duration(milliseconds: 180),
-      child: KeyedSubtree(key: ValueKey(_area), child: _body),
+      child: SizedBox.expand(key: ValueKey(_area), child: _body),
     );
     return Scaffold(
       backgroundColor: AppColors.surface,

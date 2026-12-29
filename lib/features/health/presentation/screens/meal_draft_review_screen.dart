@@ -107,7 +107,9 @@ class _MealDraftReviewScreenState extends ConsumerState<MealDraftReviewScreen> {
   }
 
   void _change(VoidCallback f) => setState(() {
+        final generated = _draft.matchedPackageId == null && _name.text == autoMealTitle(_items);
         f();
+        if (generated && _items.isNotEmpty) _name.text = autoMealTitle(_items);
         _dirty = true;
         _error = null;
       });
